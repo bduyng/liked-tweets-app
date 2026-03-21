@@ -1,0 +1,207 @@
+import { get } from "es-toolkit/compat"
+import { readFileSync, writeFileSync } from "fs"
+import { join } from "path"
+
+type LikeEntry = {
+  entryId: string
+  sortIndex: string
+  content: {
+    entryType?: string
+    itemContent?: {
+      tweet_results?: {
+        result?: any
+      }
+    }
+    value?: string
+    cursorType?: string
+  }
+}
+
+export async function fetchLikedRawTweetIds(cursor: string = "") {
+  const params = new URLSearchParams({
+    variables: JSON.stringify({
+      userId: "2446856382",
+      count: 100,
+      cursor,
+      includePromotedContent: false,
+      withClientEventToken: false,
+      withBirdwatchNotes: false,
+      withVoice: true,
+    }),
+    features: JSON.stringify({
+      rweb_video_screen_enabled: false,
+      profile_label_improvements_pcf_label_in_post_enabled: true,
+      responsive_web_profile_redirect_enabled: false,
+      rweb_tipjar_consumption_enabled: true,
+      verified_phone_label_enabled: false,
+      creator_subscriptions_tweet_preview_api_enabled: true,
+      responsive_web_graphql_timeline_navigation_enabled: true,
+      responsive_web_graphql_skip_user_profile_image_extensions_enabled: false,
+      premium_content_api_read_enabled: false,
+      communities_web_enable_tweet_community_results_fetch: true,
+      c9s_tweet_anatomy_moderator_badge_enabled: true,
+      responsive_web_grok_analyze_button_fetch_trends_enabled: false,
+      responsive_web_grok_analyze_post_followups_enabled: true,
+      responsive_web_jetfuel_frame: true,
+      responsive_web_grok_share_attachment_enabled: true,
+      articles_preview_enabled: true,
+      responsive_web_edit_tweet_api_enabled: true,
+      graphql_is_translatable_rweb_tweet_is_translatable_enabled: true,
+      view_counts_everywhere_api_enabled: true,
+      longform_notetweets_consumption_enabled: true,
+      responsive_web_twitter_article_tweet_consumption_enabled: true,
+      tweet_awards_web_tipping_enabled: false,
+      responsive_web_grok_show_grok_translated_post: false,
+      responsive_web_grok_analysis_button_from_backend: true,
+      creator_subscriptions_quote_tweet_preview_enabled: false,
+      freedom_of_speech_not_reach_fetch_enabled: true,
+      standardized_nudges_misinfo: true,
+      tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled: true,
+      longform_notetweets_rich_text_read_enabled: true,
+      longform_notetweets_inline_media_enabled: true,
+      responsive_web_grok_image_annotation_enabled: true,
+      responsive_web_grok_imagine_annotation_enabled: true,
+      responsive_web_grok_community_note_auto_translation_is_enabled: false,
+      responsive_web_enhance_cards_enabled: false,
+    }),
+    fieldToggles: JSON.stringify({
+      withArticlePlainText: false,
+    }),
+  })
+
+  const url = new URL(
+    `https://x.com/i/api/graphql/JR2gceKucIKcVNB_9JkhsA/Likes?${params.toString()}`
+  )
+
+  const response = await fetch(url, {
+    headers: {
+      accept: "*/*",
+      "accept-language": "en-US,en;q=0.9",
+      authorization:
+        "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA",
+      "content-type": "application/json",
+      "x-csrf-token":
+        "REDACTED",
+      cookie:
+        "guest_id=REDACTED; kdt=REDACTED; auth_token=REDACTED; ct0=REDACTED; twid=u%3D2446856382; lang=en;",
+      Referer: "https://x.com/bduyng/likes",
+    },
+    method: "GET",
+  })
+
+  const data = (await response.json()) as Record<string, unknown>
+
+  const entries =
+    (get(data, "data.user.result.timeline.timeline.instructions[0].entries") as
+      | LikeEntry[]
+      | undefined) ?? []
+
+  return { data, entries }
+}
+
+function extractTweetId(entry: LikeEntry): string | null {
+  const result = get(entry, "content.itemContent.tweet_results.result")
+  if (!result) {
+    if (entry.entryId?.startsWith("tweet-")) {
+      return entry.entryId.replace("tweet-", "")
+    }
+    return null
+  }
+
+  // Handle regular tweets and TweetWithVisibilityResults
+  const tweet = result.__typename === "Tweet" ? result : result.tweet
+  const id = tweet?.rest_id || tweet?.legacy?.id_str
+
+  return id || null
+}
+
+function extractBottomCursor(entries: LikeEntry[]): string | null {
+  const cursorEntry = entries.find((e) =>
+    e.entryId?.startsWith("cursor-bottom-")
+  )
+  return cursorEntry?.content?.value || null
+}
+
+async function updateTweets() {
+  const rootDir = "/Users/bduyng/Developer/liked-tweets-app"
+  const dbPath = join(rootDir, "src/db/tweet-ids.json")
+
+  let existingIds: string[] = []
+  try {
+    existingIds = JSON.parse(readFileSync(dbPath, "utf-8"))
+  } catch (e) {
+    console.log("No existing DB found at", dbPath, "starting fresh.")
+  }
+
+  const topId = existingIds[0]
+  console.log(`Top stored tweet ID: ${topId || "none"}`)
+
+  let cursor = ""
+  let allNewIds: string[] = []
+  let foundTop = false
+  let pageCount = 0
+
+  while (true) {
+    pageCount++
+    console.log(`Fetching page ${pageCount} with cursor: ${cursor}`)
+
+    const { entries } = await fetchLikedRawTweetIds(cursor)
+
+    if (!entries || entries.length === 0) {
+      console.log("No more entries returned.")
+      break
+    }
+
+    const pageTweetIds: string[] = []
+    for (const entry of entries) {
+      const id = extractTweetId(entry)
+      if (id) {
+        if (id === topId) {
+          console.log(`Reached top stored tweet ID: ${id}`)
+          foundTop = true
+          break
+        }
+        pageTweetIds.push(id)
+      }
+    }
+
+    if (pageTweetIds.length > 0) {
+      allNewIds.push(...pageTweetIds)
+      console.log(`Found ${pageTweetIds.length} new tweets in this page.`)
+    }
+
+    if (foundTop) break
+
+    const nextCursor = extractBottomCursor(entries)
+    if (!nextCursor || nextCursor === cursor) {
+      console.log("No more cursors available.")
+      break
+    }
+    cursor = nextCursor
+
+    // Safety break to prevent infinite loops during dev
+    if (pageCount > 50) {
+      console.log("Reached safety limit of 50 pages.")
+      break
+    }
+
+    // Rate limiting delay
+    await new Promise((r) => setTimeout(r, 1000))
+  }
+
+  if (allNewIds.length > 0) {
+    // Remove potential duplicates just in case
+    const uniqueNewIds = Array.from(new Set(allNewIds))
+    const updatedList = [...uniqueNewIds, ...existingIds]
+
+    writeFileSync(dbPath, JSON.stringify(updatedList, null, 2))
+    console.log(
+      `Successfully added ${uniqueNewIds.length} new tweets to ${dbPath}`
+    )
+  } else {
+    console.log("No new tweets to add.")
+  }
+}
+
+// Run the update
+updateTweets().catch(console.error)
