@@ -168,6 +168,14 @@ async function updateTweets() {
     if (pageTweetIds.length > 0) {
       allNewIds.push(...pageTweetIds)
       console.log(`Found ${pageTweetIds.length} new tweets in this page.`)
+
+      // Update file incrementally
+      const uniqueNewIds = Array.from(new Set(allNewIds))
+      const updatedList = [...uniqueNewIds, ...existingIds]
+      writeFileSync(dbPath, JSON.stringify(updatedList, null, 2))
+      console.log(
+        `Updated ${dbPath} with ${uniqueNewIds.length} total new tweets.`
+      )
     }
 
     if (foundTop) break
@@ -189,17 +197,12 @@ async function updateTweets() {
     await new Promise((r) => setTimeout(r, 1000))
   }
 
-  if (allNewIds.length > 0) {
-    // Remove potential duplicates just in case
-    const uniqueNewIds = Array.from(new Set(allNewIds))
-    const updatedList = [...uniqueNewIds, ...existingIds]
-
-    writeFileSync(dbPath, JSON.stringify(updatedList, null, 2))
-    console.log(
-      `Successfully added ${uniqueNewIds.length} new tweets to ${dbPath}`
-    )
-  } else {
+  if (allNewIds.length === 0) {
     console.log("No new tweets to add.")
+  } else {
+    console.log(
+      `Finished updating ${dbPath}. Added ${allNewIds.length} tweets.`
+    )
   }
 }
 
