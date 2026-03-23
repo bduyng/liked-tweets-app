@@ -20,17 +20,21 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { createFileRoute, useRouter } from "@tanstack/react-router"
 import * as React from "react"
 
+// data
+import { getServerlessDriverData } from "../data/db"
+
 export const Route = createFileRoute("/")({
   loader: async () => {
     const savedTweetIds = await fetchSavedTweetIds()
-    return savedTweetIds
+    const dbVersion = await getServerlessDriverData()
+    return { savedTweetIds, dbVersion }
   },
   component: RouteComponent,
 })
 
 function RouteComponent() {
   const router = useRouter()
-  const savedTweetIds = Route.useLoaderData()
+  const { savedTweetIds, dbVersion } = Route.useLoaderData()
   const [newTweetIds, setNewTweetIds] = React.useState<string[]>([])
   const [, setIsRefreshing] = React.useState(false)
   const [isLoading] = React.useState(false)
@@ -42,7 +46,6 @@ function RouteComponent() {
       setIsRefreshing(true)
       try {
         const result = await refreshTweets()
-        console.log("Refresh result count:", result?.length)
         if (result && result.length > 0) {
           setNewTweetIds(result)
         }
@@ -80,7 +83,7 @@ function RouteComponent() {
               <BreadcrumbList>
                 <BreadcrumbItem>
                   <BreadcrumbPage className="line-clamp-1 font-semibold">
-                    Liked Tweets
+                    Liked Tweets (DB Version: {dbVersion})
                   </BreadcrumbPage>
                 </BreadcrumbItem>
               </BreadcrumbList>

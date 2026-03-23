@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS tweets (
+  id TEXT PRIMARY KEY,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_tweets_created_at ON tweets (created_at DESC);

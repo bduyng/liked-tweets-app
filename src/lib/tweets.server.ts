@@ -1,6 +1,5 @@
+import { getSqlClient } from "@/data/db"
 import { get } from "es-toolkit/compat"
-import { readFileSync, writeFileSync } from "fs"
-import { join } from "path"
 
 type LikeEntry = {
   entryId: string
@@ -144,17 +143,16 @@ function extractBottomCursor(entries: LikeEntry[]): string | null {
 }
 
 export async function updateTweets() {
-  const rootDir = process.cwd()
-  const dbPath = join(rootDir, "src/db/tweet-ids.json")
+  const sql = getSqlClient()
 
-  let existingIds: string[] = []
-  try {
-    existingIds = JSON.parse(readFileSync(dbPath, "utf-8"))
-  } catch (e) {
-    console.log("No existing DB found at", dbPath, "starting fresh.")
-  }
+  // Get top stored tweet ID and its timestamp
+  const latestTweet =
+    await sql`SELECT id, created_at FROM tweets ORDER BY created_at DESC, id DESC LIMIT 1`
+  const topId = latestTweet[0]?.id
+  let lastTimestamp = latestTweet[0]?.created_at
+    ? new Date(latestTweet[0].created_at)
+    : new Date()
 
-  const topId = existingIds[0]
   console.log(`Top stored tweet ID: ${topId || "none"}`)
 
   let cursor = ""
@@ -188,16 +186,29 @@ export async function updateTweets() {
       }
 
       if (pageTweetIds.length > 0) {
-        allNewIds.push(...pageTweetIds)
-        console.log(`Found ${pageTweetIds.length} new tweets in this page.`)
-
-        // Update file incrementally
-        const uniqueNewIds = Array.from(new Set(allNewIds))
-        const updatedList = [...uniqueNewIds, ...existingIds]
-        writeFileSync(dbPath, JSON.stringify(updatedList, null, 2))
         console.log(
-          `Updated ${dbPath} with ${uniqueNewIds.length} total new tweets.`
+          `Found ${pageTweetIds.length} new tweets in this page. Saving to DB...`
         )
+
+        // We received tweets from newest to oldest.
+        // To keep the timeline moving forward, the newest (first in array) should have the largest timestamp.
+        const reversedIds = [...pageTweetIds].reverse()
+        for (const id of reversedIds) {
+          // Increment timestamp by 1 second to ensure uniqueness and order
+          lastTimestamp = new Date(lastTimestamp.getTime() + 1000)
+          const timestampStr = lastTimestamp.toISOString()
+
+          const result = await sql`
+            INSERT INTO tweets (id, created_at) 
+            VALUES (${id}, ${timestampStr}) 
+            ON CONFLICT DO NOTHING 
+            RETURNING id
+          `
+          if (result.length > 0) {
+            console.log(`Saved new tweet ID: ${id} at ${timestampStr}`)
+          }
+        }
+        allNewIds.push(...pageTweetIds)
       }
 
       if (foundTop) break
@@ -226,13 +237,15 @@ export async function updateTweets() {
   if (allNewIds.length === 0) {
     console.log("No new tweets to add.")
   } else {
-    console.log(
-      `Finished updating ${dbPath}. Added ${allNewIds.length} tweets.`
-    )
+    console.log(`Finished updating database. Added ${allNewIds.length} tweets.`)
   }
 
   return allNewIds
 }
 
-// Run the update
-// updateTweets().catch(console.error)
+export async function getSavedTweetsFromDb() {
+  const sql = getSqlClient()
+  const rows =
+    await sql`SELECT id FROM tweets ORDER BY created_at DESC, id DESC`
+  return rows.map((row) => row.id as string)
+}

@@ -9,8 +9,14 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as StaticServerFunctionRouteImport } from './routes/static-server-function'
 import { Route as IndexRouteImport } from './routes/index'
 
+const StaticServerFunctionRoute = StaticServerFunctionRouteImport.update({
+  id: '/static-server-function',
+  path: '/static-server-function',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
@@ -19,28 +25,39 @@ const IndexRoute = IndexRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/static-server-function': typeof StaticServerFunctionRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/static-server-function': typeof StaticServerFunctionRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/static-server-function': typeof StaticServerFunctionRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths: '/' | '/static-server-function'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to: '/' | '/static-server-function'
+  id: '__root__' | '/' | '/static-server-function'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  StaticServerFunctionRoute: typeof StaticServerFunctionRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/static-server-function': {
+      id: '/static-server-function'
+      path: '/static-server-function'
+      fullPath: '/static-server-function'
+      preLoaderRoute: typeof StaticServerFunctionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/': {
       id: '/'
       path: '/'
@@ -53,6 +70,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  StaticServerFunctionRoute: StaticServerFunctionRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
