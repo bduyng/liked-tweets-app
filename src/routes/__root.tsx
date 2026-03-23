@@ -5,6 +5,7 @@ import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { Toaster } from "sonner";
 
 import { NotFound } from "@/components/not-found";
+import { NuqsAdapter } from "nuqs/adapters/tanstack-router";
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({
@@ -29,9 +30,11 @@ export const Route = createRootRoute({
     ],
   }),
   shellComponent: ({ children }) => (
-    <TooltipProvider>
-      <RootDocument>{children}</RootDocument>
-    </TooltipProvider>
+    <NuqsAdapter>
+      <TooltipProvider>
+        <RootDocument>{children}</RootDocument>
+      </TooltipProvider>
+    </NuqsAdapter>
   ),
   notFoundComponent: NotFound,
 });

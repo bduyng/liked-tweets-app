@@ -1,5 +1,7 @@
 import { getSqlClient } from "@/data/db"
 import { get } from "es-toolkit/compat"
+import { writeFileSync } from "fs"
+import { join } from "path"
 
 type LikeEntry = {
   entryId: string
@@ -16,7 +18,24 @@ type LikeEntry = {
   }
 }
 
-export async function fetchLikedRawTweetIds(cursor: string = "") {
+function saveRawResponse(data: any, pageCount: number) {
+  try {
+    const filePath = join(
+      process.cwd(),
+      "raw",
+      `response-page-${pageCount}.json`
+    )
+    writeFileSync(filePath, JSON.stringify(data, null, 2))
+    console.log(`Saved raw response to ${filePath}`)
+  } catch (error) {
+    console.error(`Failed to save raw response:`, error)
+  }
+}
+
+export async function fetchLikedRawTweetIds(
+  cursor: string = "",
+  pageCount?: number
+) {
   const params = new URLSearchParams({
     variables: JSON.stringify({
       userId: "2446856382",
@@ -102,6 +121,10 @@ export async function fetchLikedRawTweetIds(cursor: string = "") {
 
   const data = (await response.json()) as Record<string, unknown>
 
+  if (pageCount !== undefined) {
+    saveRawResponse(data, pageCount)
+  }
+
   if (data.errors) {
     console.error(
       `Twitter API returned errors:`,
@@ -119,11 +142,13 @@ export async function fetchLikedRawTweetIds(cursor: string = "") {
   return { data, entries }
 }
 
-export function extractTweetId(entry: LikeEntry): string | null {
+export function extractTweetData(
+  entry: LikeEntry
+): { id: string; text: string } | null {
   const result = get(entry, "content.itemContent.tweet_results.result")
   if (!result) {
     if (entry.entryId?.startsWith("tweet-")) {
-      return entry.entryId.replace("tweet-", "")
+      return { id: entry.entryId.replace("tweet-", ""), text: "" }
     }
     return null
   }
@@ -132,7 +157,15 @@ export function extractTweetId(entry: LikeEntry): string | null {
   const tweet = result.__typename === "Tweet" ? result : result.tweet
   const id = tweet?.rest_id || tweet?.legacy?.id_str
 
-  return id || null
+  const screenName = tweet?.core?.user_results?.result?.core?.screen_name
+  const fullText = tweet?.legacy?.full_text
+
+  let text = ""
+  if (screenName && fullText) {
+    text = `@${screenName}:${fullText}`
+  }
+
+  return id ? { id, text } : null
 }
 
 function extractBottomCursor(entries: LikeEntry[]): string | null {
@@ -165,50 +198,50 @@ export async function updateTweets() {
     console.log(`Fetching page ${pageCount} with cursor: ${cursor}`)
 
     try {
-      const { entries } = await fetchLikedRawTweetIds(cursor)
+      const { entries } = await fetchLikedRawTweetIds(cursor, pageCount)
 
       if (!entries || entries.length === 0) {
         console.log("No more entries returned.")
         break
       }
 
-      const pageTweetIds: string[] = []
+      const pageItems: { id: string; text: string }[] = []
       for (const entry of entries) {
-        const id = extractTweetId(entry)
-        if (id) {
-          if (id === topId) {
-            console.log(`Reached top stored tweet ID: ${id}`)
+        const tweetData = extractTweetData(entry)
+        if (tweetData) {
+          if (tweetData.id === topId) {
+            console.log(`Reached top stored tweet ID: ${tweetData.id}`)
             foundTop = true
             break
           }
-          pageTweetIds.push(id)
+          pageItems.push(tweetData)
         }
       }
 
-      if (pageTweetIds.length > 0) {
+      if (pageItems.length > 0) {
         console.log(
-          `Found ${pageTweetIds.length} new tweets in this page. Saving to DB...`
+          `Found ${pageItems.length} new tweets in this page. Saving to DB...`
         )
 
         // We received tweets from newest to oldest.
         // To keep the timeline moving forward, the newest (first in array) should have the largest timestamp.
-        const reversedIds = [...pageTweetIds].reverse()
-        for (const id of reversedIds) {
+        const reversedItems = [...pageItems].reverse()
+        for (const item of reversedItems) {
           // Increment timestamp by 1 second to ensure uniqueness and order
           lastTimestamp = new Date(lastTimestamp.getTime() + 1000)
           const timestampStr = lastTimestamp.toISOString()
 
           const result = await sql`
-            INSERT INTO tweets (id, created_at) 
-            VALUES (${id}, ${timestampStr}) 
-            ON CONFLICT DO NOTHING 
+            INSERT INTO tweets (id, text, created_at) 
+            VALUES (${item.id}, ${item.text}, ${timestampStr}) 
+            ON CONFLICT (id) DO UPDATE SET text = EXCLUDED.text
             RETURNING id
           `
           if (result.length > 0) {
-            console.log(`Saved new tweet ID: ${id} at ${timestampStr}`)
+            console.log(`Saved new tweet ID: ${item.id} at ${timestampStr}`)
           }
         }
-        allNewIds.push(...pageTweetIds)
+        allNewIds.push(...pageItems.map((i) => i.id))
       }
 
       if (foundTop) break
@@ -230,7 +263,6 @@ export async function updateTweets() {
       break
     }
 
-    // Rate limiting delay
     await new Promise((r) => setTimeout(r, 1000))
   }
 
@@ -243,9 +275,31 @@ export async function updateTweets() {
   return allNewIds
 }
 
-export async function getSavedTweetsFromDb() {
+export async function getSavedTweetsFromDb(query: string = "") {
   const sql = getSqlClient()
-  const rows =
-    await sql`SELECT id FROM tweets ORDER BY created_at DESC, id DESC`
+  let rows: any[]
+  if (query) {
+    const searchPattern = `%${query}%`
+    rows = await sql`
+      SELECT id FROM tweets 
+      WHERE text ILIKE ${searchPattern} 
+      ORDER BY created_at DESC, id DESC
+    `
+  } else {
+    rows = await sql`SELECT id FROM tweets ORDER BY created_at DESC, id DESC`
+  }
   return rows.map((row) => row.id as string)
+}
+
+export async function fetchFirst10PagesRaw() {
+  let cursor = ""
+  for (let i = 1; i <= 10; i++) {
+    console.log(`Fetching raw page ${i}...`)
+    const { entries } = await fetchLikedRawTweetIds(cursor, i)
+    const nextCursor = extractBottomCursor(entries)
+    if (!nextCursor || nextCursor === cursor) break
+    cursor = nextCursor
+    await new Promise((r) => setTimeout(r, 1000))
+  }
+  return "Done fetching 10 pages"
 }
