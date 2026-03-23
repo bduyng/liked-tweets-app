@@ -80,16 +80,37 @@ export async function fetchLikedRawTweetIds(cursor: string = "") {
       authorization:
         "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA",
       "content-type": "application/json",
+      "user-agent":
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
       "x-csrf-token":
         "REDACTED",
       cookie:
         "guest_id=REDACTED; kdt=REDACTED; auth_token=REDACTED; ct0=REDACTED; twid=u%3D2446856382; lang=en;",
       Referer: "https://x.com/bduyng/likes",
+      Origin: "https://x.com",
     },
     method: "GET",
   })
 
+  if (!response.ok) {
+    console.error(
+      `Fetch failed with status: ${response.status} ${response.statusText}`
+    )
+    const text = await response.text()
+    console.error(`Error response body: ${text}`)
+    throw new Error(`Twitter API returned ${response.status}: ${text}`)
+  }
+
   const data = (await response.json()) as Record<string, unknown>
+
+  if (data.errors) {
+    console.error(
+      `Twitter API returned errors:`,
+      JSON.stringify(data.errors, null, 2)
+    )
+    const errors = data.errors as any[]
+    throw new Error(`Twitter API returned errors: ${JSON.stringify(errors[0])}`)
+  }
 
   const entries =
     (get(data, "data.user.result.timeline.timeline.instructions[0].entries") as
@@ -99,7 +120,7 @@ export async function fetchLikedRawTweetIds(cursor: string = "") {
   return { data, entries }
 }
 
-function extractTweetId(entry: LikeEntry): string | null {
+export function extractTweetId(entry: LikeEntry): string | null {
   const result = get(entry, "content.itemContent.tweet_results.result")
   if (!result) {
     if (entry.entryId?.startsWith("tweet-")) {
@@ -122,8 +143,8 @@ function extractBottomCursor(entries: LikeEntry[]): string | null {
   return cursorEntry?.content?.value || null
 }
 
-async function updateTweets() {
-  const rootDir = "/Users/bduyng/Developer/liked-tweets-app"
+export async function updateTweets() {
+  const rootDir = process.cwd()
   const dbPath = join(rootDir, "src/db/tweet-ids.json")
 
   let existingIds: string[] = []
@@ -145,51 +166,56 @@ async function updateTweets() {
     pageCount++
     console.log(`Fetching page ${pageCount} with cursor: ${cursor}`)
 
-    const { entries } = await fetchLikedRawTweetIds(cursor)
+    try {
+      const { entries } = await fetchLikedRawTweetIds(cursor)
 
-    if (!entries || entries.length === 0) {
-      console.log("No more entries returned.")
-      break
-    }
-
-    const pageTweetIds: string[] = []
-    for (const entry of entries) {
-      const id = extractTweetId(entry)
-      if (id) {
-        if (id === topId) {
-          console.log(`Reached top stored tweet ID: ${id}`)
-          foundTop = true
-          break
-        }
-        pageTweetIds.push(id)
+      if (!entries || entries.length === 0) {
+        console.log("No more entries returned.")
+        break
       }
+
+      const pageTweetIds: string[] = []
+      for (const entry of entries) {
+        const id = extractTweetId(entry)
+        if (id) {
+          if (id === topId) {
+            console.log(`Reached top stored tweet ID: ${id}`)
+            foundTop = true
+            break
+          }
+          pageTweetIds.push(id)
+        }
+      }
+
+      if (pageTweetIds.length > 0) {
+        allNewIds.push(...pageTweetIds)
+        console.log(`Found ${pageTweetIds.length} new tweets in this page.`)
+
+        // Update file incrementally
+        const uniqueNewIds = Array.from(new Set(allNewIds))
+        const updatedList = [...uniqueNewIds, ...existingIds]
+        writeFileSync(dbPath, JSON.stringify(updatedList, null, 2))
+        console.log(
+          `Updated ${dbPath} with ${uniqueNewIds.length} total new tweets.`
+        )
+      }
+
+      if (foundTop) break
+
+      const nextCursor = extractBottomCursor(entries)
+      if (!nextCursor || nextCursor === cursor) {
+        console.log("No more cursors available.")
+        break
+      }
+      cursor = nextCursor
+    } catch (error) {
+      console.error(`Error in updateTweets at page ${pageCount}:`, error)
+      throw error // Re-throw to be caught by the server function
     }
-
-    if (pageTweetIds.length > 0) {
-      allNewIds.push(...pageTweetIds)
-      console.log(`Found ${pageTweetIds.length} new tweets in this page.`)
-
-      // Update file incrementally
-      const uniqueNewIds = Array.from(new Set(allNewIds))
-      const updatedList = [...uniqueNewIds, ...existingIds]
-      writeFileSync(dbPath, JSON.stringify(updatedList, null, 2))
-      console.log(
-        `Updated ${dbPath} with ${uniqueNewIds.length} total new tweets.`
-      )
-    }
-
-    if (foundTop) break
-
-    const nextCursor = extractBottomCursor(entries)
-    if (!nextCursor || nextCursor === cursor) {
-      console.log("No more cursors available.")
-      break
-    }
-    cursor = nextCursor
 
     // Safety break to prevent infinite loops during dev
-    if (pageCount > 50) {
-      console.log("Reached safety limit of 50 pages.")
+    if (pageCount > 5) {
+      console.log("Reached safety limit of 5 pages.")
       break
     }
 
@@ -204,7 +230,9 @@ async function updateTweets() {
       `Finished updating ${dbPath}. Added ${allNewIds.length} tweets.`
     )
   }
+
+  return allNewIds
 }
 
 // Run the update
-updateTweets().catch(console.error)
+// updateTweets().catch(console.error)

@@ -1,42 +1,72 @@
-import { SidebarLeft } from "@/components/sidebar-left";
-import { SidebarRight } from "@/components/sidebar-right";
-import { TweetList } from "@/components/tweet-list";
+import { SidebarLeft } from "@/components/sidebar-left"
+import { SidebarRight } from "@/components/sidebar-right"
+import { TweetList } from "@/components/tweet-list"
 import {
   Breadcrumb,
   BreadcrumbItem,
   BreadcrumbList,
   BreadcrumbPage,
-} from "@/components/ui/breadcrumb";
-import { Separator } from "@/components/ui/separator";
-import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
-import { createFileRoute } from "@tanstack/react-router";
-import * as React from "react";
+} from "@/components/ui/breadcrumb"
+import { Button } from "@/components/ui/button"
+import { Separator } from "@/components/ui/separator"
+import {
+  SidebarInset,
+  SidebarProvider,
+  SidebarTrigger,
+} from "@/components/ui/sidebar"
+import { fetchSavedTweetIds, refreshTweets } from "@/lib/tweets.functions"
+import { ArrowUp01Icon } from "@hugeicons/core-free-icons"
+import { HugeiconsIcon } from "@hugeicons/react"
+import { createFileRoute, useRouter } from "@tanstack/react-router"
+import * as React from "react"
 
-import INITIAL_TWEETS from "@/db/tweet-ids.json";
-
-export const Route = createFileRoute("/")({ component: RouteComponent });
+export const Route = createFileRoute("/")({
+  loader: async () => {
+    const savedTweetIds = await fetchSavedTweetIds()
+    return savedTweetIds
+  },
+  component: RouteComponent,
+})
 
 function RouteComponent() {
-  const [tweetIds, setTweetIds] = React.useState(INITIAL_TWEETS);
-  const [isLoading, setIsLoading] = React.useState(false);
-  const [hasMore, setHasMore] = React.useState(true);
+  const router = useRouter()
+  const savedTweetIds = Route.useLoaderData()
+  const [newTweetIds, setNewTweetIds] = React.useState<string[]>([])
+  const [, setIsRefreshing] = React.useState(false)
+  const [isLoading] = React.useState(false)
+  const [hasMore] = React.useState(true)
+
+  // Trigger refresh on mount
+  React.useEffect(() => {
+    const checkForNewTweets = async () => {
+      setIsRefreshing(true)
+      try {
+        const result = await refreshTweets()
+        console.log("Refresh result count:", result?.length)
+        if (result && result.length > 0) {
+          setNewTweetIds(result)
+        }
+      } catch (error) {
+        console.error(
+          "Failed to refresh tweets:",
+          error instanceof Error ? error.message : error
+        )
+      } finally {
+        setIsRefreshing(false)
+      }
+    }
+
+    checkForNewTweets()
+  }, [])
+
+  const handleRefreshClick = () => {
+    setNewTweetIds([])
+    router.invalidate()
+  }
 
   const loadMore = React.useCallback(async () => {
-    if (isLoading || !hasMore) return;
-    setIsLoading(true);
-
-    // Simulate API call
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-
-    // Append same IDs to simulate more data
-    setTweetIds((prev) => [...prev, ...INITIAL_TWEETS]);
-
-    // Stop after 3 pages for this demo
-    if (tweetIds.length > 15) {
-      setHasMore(false);
-    }
-    setIsLoading(false);
-  }, [isLoading, hasMore, tweetIds.length]);
+    // Implement pagination if needed
+  }, [])
 
   return (
     <SidebarProvider>
@@ -57,16 +87,32 @@ function RouteComponent() {
             </Breadcrumb>
           </div>
         </header>
-        <div className="min-h-0 flex-1 overflow-hidden">
+        <div className="relative min-h-0 flex-1 overflow-hidden">
           <TweetList
-            tweetIds={tweetIds}
+            tweetIds={savedTweetIds}
             onLoadMore={loadMore}
             hasMore={hasMore}
             isLoadingMore={isLoading}
           />
+          {newTweetIds.length > 0 && (
+            <div className="absolute top-4 left-1/2 z-[9999] -translate-x-1/2">
+              <Button
+                onClick={handleRefreshClick}
+                className="h-8 rounded-full bg-blue-500 px-4 py-0 text-xs font-bold text-white shadow-lg hover:bg-blue-600"
+              >
+                <HugeiconsIcon
+                  icon={ArrowUp01Icon}
+                  className="mr-1 h-3 w-3"
+                  strokeWidth={2.5}
+                />
+                {newTweetIds.length} new{" "}
+                {newTweetIds.length === 1 ? "tweet" : "tweets"}
+              </Button>
+            </div>
+          )}
         </div>
       </SidebarInset>
       <SidebarRight />
     </SidebarProvider>
-  );
+  )
 }
