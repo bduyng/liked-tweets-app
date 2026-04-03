@@ -1,7 +1,7 @@
 import { SearchInput } from "@/components/search-input";
 import { SidebarLeft } from "@/components/sidebar-left";
 import { SidebarRight } from "@/components/sidebar-right";
-import { TweetList } from "@/components/tweet-list";
+import { TweetList, type TweetListHandle } from "@/components/tweet-list";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
@@ -48,6 +48,12 @@ function RouteComponent() {
   const [isLoading] = React.useState(false);
   const [hasMore] = React.useState(true);
 
+  const tweetListRef = React.useRef<TweetListHandle>(null);
+
+  React.useEffect(() => {
+    tweetListRef.current?.scrollToTop();
+  }, [q]);
+
   // Update ref whenever state changes
   React.useEffect(() => {
     isRefreshingRef.current = isRefreshing;
@@ -79,6 +85,7 @@ function RouteComponent() {
 
   const handleRefreshClick = () => {
     setNewTweetIds([]);
+    tweetListRef.current?.scrollToTop();
     router.invalidate();
   };
 
@@ -115,6 +122,7 @@ function RouteComponent() {
         </header>
         <div className="relative min-h-0 flex-1 overflow-hidden">
           <TweetList
+            ref={tweetListRef}
             tweetIds={savedTweetIds}
             onLoadMore={loadMore}
             hasMore={hasMore}

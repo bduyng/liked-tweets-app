@@ -11,7 +11,14 @@ interface TweetListProps {
   isLoadingMore?: boolean;
 }
 
-export function TweetList({ tweetIds, onLoadMore, hasMore, isLoadingMore }: TweetListProps) {
+export interface TweetListHandle {
+  scrollToTop: () => void;
+}
+
+export const TweetList = React.forwardRef<TweetListHandle, TweetListProps>(function TweetList(
+  { tweetIds, onLoadMore, hasMore, isLoadingMore },
+  ref,
+) {
   const parentRef = React.useRef<HTMLDivElement>(null);
 
   const virtualizer = useVirtualizer({
@@ -20,6 +27,16 @@ export function TweetList({ tweetIds, onLoadMore, hasMore, isLoadingMore }: Twee
     estimateSize: () => 300,
     overscan: 5,
   });
+
+  React.useImperativeHandle(
+    ref,
+    () => ({
+      scrollToTop: () => {
+        virtualizer.scrollToOffset(0, { behavior: "instant" });
+      },
+    }),
+    [virtualizer],
+  );
 
   const virtualItems = virtualizer.getVirtualItems();
 
@@ -81,4 +98,4 @@ export function TweetList({ tweetIds, onLoadMore, hasMore, isLoadingMore }: Twee
       </div>
     </div>
   );
-}
+});
