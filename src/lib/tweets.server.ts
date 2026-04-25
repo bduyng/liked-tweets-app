@@ -1,7 +1,10 @@
-import { getSqlClient } from "@/data/db"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
+
 import { get } from "es-toolkit/compat"
-import { writeFileSync } from "fs"
-import { join } from "path"
+
+import { getXSessionHeaders } from "./x-session"
+import { getSqlClient } from "@/data/db"
 
 type LikeEntry = {
   entryId: string
@@ -92,21 +95,7 @@ export async function fetchLikedRawTweetIds(
   )
 
   const response = await fetch(url, {
-    headers: {
-      accept: "*/*",
-      "accept-language": "en-US,en;q=0.9",
-      authorization:
-        "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA",
-      "content-type": "application/json",
-      "user-agent":
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
-      "x-csrf-token":
-        "REDACTED",
-      cookie:
-        "guest_id=REDACTED; kdt=REDACTED; auth_token=REDACTED; ct0=REDACTED; twid=u%3D2446856382; lang=en;",
-      Referer: "https://x.com/bduyng/likes",
-      Origin: "https://x.com",
-    },
+    headers: getXSessionHeaders(),
     method: "GET",
   })
 
