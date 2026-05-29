@@ -134,7 +134,7 @@ function RouteComponent() {
                 onClick={handleRefreshClick}
                 className="h-8 rounded-full bg-blue-500 px-4 py-0 text-xs font-bold text-white shadow-lg hover:bg-blue-600"
               >
-                <HugeiconsIcon icon={ArrowUp01Icon} className="mr-1 h-3 w-3" strokeWidth={2.5} />
+                <HugeiconsIcon icon={ArrowUp01Icon} className="mr-1 size-3" strokeWidth={2.5} />
                 {newTweetIds.length} new {newTweetIds.length === 1 ? "tweet" : "tweets"}
               </Button>
             </div>

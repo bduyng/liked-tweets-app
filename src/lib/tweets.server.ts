@@ -35,7 +35,7 @@ function saveRawResponse(data: any, pageCount: number) {
   }
 }
 
-export async function fetchLikedRawTweetIds(
+async function fetchLikedRawTweetIds(
   cursor: string = "",
   pageCount?: number
 ) {
@@ -131,7 +131,7 @@ export async function fetchLikedRawTweetIds(
   return { data, entries }
 }
 
-export function extractTweetData(
+function extractTweetData(
   entry: LikeEntry
 ): { id: string; text: string } | null {
   const result = get(entry, "content.itemContent.tweet_results.result")
@@ -278,17 +278,4 @@ export async function getSavedTweetsFromDb(query: string = "") {
     rows = await sql`SELECT id FROM tweets ORDER BY created_at DESC, id DESC`
   }
   return rows.map((row) => row.id as string)
-}
-
-export async function fetchFirst10PagesRaw() {
-  let cursor = ""
-  for (let i = 1; i <= 10; i++) {
-    console.log(`Fetching raw page ${i}...`)
-    const { entries } = await fetchLikedRawTweetIds(cursor, i)
-    const nextCursor = extractBottomCursor(entries)
-    if (!nextCursor || nextCursor === cursor) break
-    cursor = nextCursor
-    await new Promise((r) => setTimeout(r, 1000))
-  }
-  return "Done fetching 10 pages"
 }
