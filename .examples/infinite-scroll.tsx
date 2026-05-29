@@ -19,7 +19,7 @@ async function fetchServerPage(
   return { rows, nextOffset: offset + 1 };
 }
 
-function App() {
+export function App() {
   const { status, data, error, isFetching, isFetchingNextPage, fetchNextPage, hasNextPage } =
     useInfiniteQuery({
       queryKey: ["projects"],

@@ -10,7 +10,7 @@ const randomNumber = (min: number, max: number) => faker.number.int({ min, max }
 
 const sentences = new Array(10000).fill(true).map(() => faker.lorem.sentence(randomNumber(20, 70)));
 
-function RowVirtualizerDynamic() {
+export function RowVirtualizerDynamic() {
   const parentRef = React.useRef<HTMLDivElement>(null);
 
   const [enabled, setEnabled] = React.useState(true);
@@ -110,7 +110,7 @@ function RowVirtualizerDynamic() {
   );
 }
 
-function ColumnVirtualizerDynamic() {
+export function ColumnVirtualizerDynamic() {
   const parentRef = React.useRef<HTMLDivElement | null>(null);
 
   const virtualizer = useVirtualizer({
@@ -162,7 +162,7 @@ interface Column {
   width: number;
 }
 
-function GridVirtualizerDynamic({
+export function GridVirtualizerDynamic({
   columns,
   data,
 }: {
@@ -278,7 +278,7 @@ const generateData = (columns: Array<Column>, count = 300) => {
   );
 };
 
-function RowVirtualizerExperimental() {
+export function RowVirtualizerExperimental() {
   const parentRef = React.useRef<HTMLDivElement>(null);
   const innerRef = React.useRef<HTMLDivElement>(null);
   const rowRefsMap = React.useRef(new Map<number, HTMLDivElement>());
@@ -382,7 +382,7 @@ function RowVirtualizerExperimental() {
   );
 }
 
-function App() {
+export function App() {
   const pathname = location.pathname;
   return (
     <div>
