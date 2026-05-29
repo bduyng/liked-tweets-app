@@ -10,7 +10,9 @@
     "lint": "eslint",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx}\"",
     "typecheck": "tsc --noEmit",
-    "db:seed": "tsx src/data/seed.ts"
+    "db:seed": "tsx src/data/seed.ts",
+    "xenv:rotate": "tsx scripts/rotate-x-env.ts --both",
+    "xenv:rotate:file": "tsx scripts/rotate-x-env.ts --both --input scripts/fetch.ts"
   },
   "dependencies": {
     "@fontsource-variable/figtree": "^5.2.10",

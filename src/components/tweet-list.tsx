@@ -2,7 +2,7 @@
 
 import { useVirtualizer } from "@tanstack/react-virtual";
 import * as React from "react";
-import { Tweet } from "react-tweet";
+import { SafeTweet } from "@/components/safe-tweet";
 
 interface TweetListProps {
   tweetIds: string[];
@@ -88,7 +88,7 @@ export const TweetList = React.forwardRef<TweetListHandle, TweetListProps>(funct
                   </div>
                 ) : (
                   <div className="min-h-[100px] w-full [&_.react-tweet-theme]:!my-2">
-                    <Tweet id={tweetId} />
+                    <SafeTweet id={tweetId} />
                   </div>
                 )}
               </div>

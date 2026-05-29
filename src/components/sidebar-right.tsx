@@ -19,9 +19,10 @@ import { HugeiconsIcon } from "@hugeicons/react";
 // This is sample data.
 const data = {
   user: {
-    name: "shadcn",
-    email: "m@example.com",
-    avatar: "/avatars/shadcn.jpg",
+    name: "bduyng",
+    email: "liked-tweets@example.com",
+    avatar:
+      "https://pbs.twimg.com/profile_images/1605448030471065600/qoWHyqkh_400x400.jpg",
   },
   calendars: [
     {
