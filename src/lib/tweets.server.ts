@@ -5,6 +5,7 @@ import { get } from "es-toolkit/compat"
 
 import { getXSessionHeaders } from "./x-session"
 import { getSqlClient } from "@/data/db"
+import { parseSearchQuery } from "./parse-search"
 
 type LikeEntry = {
   entryId: string
@@ -356,11 +357,47 @@ const RRF_K = 60
 /** How many rows each arm contributes before fusion. */
 const RRF_WINDOW = 50
 
-function toFilters(options: SearchOptions) {
+type ResolvedSearch = {
+  query: string
+  tags: Array<string>
+  authors: Array<string>
+}
+
+/**
+ * Turns a search request into the three things the query needs.
+ *
+ * `#tag` and `@author` are read out of the query text, so the search box is
+ * the only control the user has to touch. Explicit `tag`/`author` arguments
+ * (from the URL) win over tokens found in the text.
+ */
+function resolveSearch(options: SearchOptions): ResolvedSearch {
+  const parsed = parseSearchQuery(options.query ?? "")
+
   return {
-    author: options.author ?? null,
-    tag: options.tag ?? null,
+    query: parsed.query,
+    tags: options.tag
+      ? [options.tag.toLowerCase().replace(/^#/, "")]
+      : parsed.tags,
+    authors: options.author
+      ? [options.author.toLowerCase().replace(/^@/, "")]
+      : parsed.authors,
   }
+}
+
+type Sql = ReturnType<typeof getSqlClient>
+
+/**
+ * The filter part of a WHERE clause.
+ *
+ * Empty arrays mean "no filter": `@>` against an empty array is true for
+ * every row, but `= ANY('{}')` is true for none, so both arms are guarded by
+ * an explicit count check rather than relying on array semantics.
+ */
+function filterClause(sql: Sql, { tags, authors }: ResolvedSearch) {
+  return sql`
+    (${authors.length}::int = 0 OR screen_name = ANY(${authors}::text[]))
+    AND (${tags.length}::int = 0 OR tags @> ${tags}::text[])
+  `
 }
 
 /**
@@ -371,13 +408,17 @@ function toFilters(options: SearchOptions) {
  * matches on whole words and can use the GIN index. If an embedding is also
  * supplied, the two result sets are fused with Reciprocal Rank Fusion so that
  * semantic matches surface alongside literal ones.
+ *
+ * `#tag` and `@author` anywhere in the query narrow the result to that tag or
+ * author, and may be combined with free text.
  */
 export async function getSavedTweetsFromDb(search: string | TweetSearch = "") {
   const sql = getSqlClient()
 
   const options: TweetSearch =
     typeof search === "string" ? { query: search } : (search ?? {})
-  const query = options.query?.trim() ?? ""
+  const resolved = resolveSearch(options)
+  const query = resolved.query
   const limit = Math.min(options.limit ?? 5000, 5000)
   const order =
     options.sort === "recent"
@@ -385,18 +426,15 @@ export async function getSavedTweetsFromDb(search: string | TweetSearch = "") {
       : sql`created_at DESC, id DESC`
 
   if (!query) {
-    const { author, tag } = toFilters(options)
     const rows = await sql`
       SELECT id FROM tweets
-      WHERE (${author}::text IS NULL OR screen_name = ${author})
-        AND (${tag}::text IS NULL OR ${tag} = ANY(tags))
+      WHERE ${filterClause(sql, resolved)}
       ORDER BY ${order}
       LIMIT ${limit}
     `
     return rows.map((row) => row.id as string)
   }
 
-  const { author, tag } = toFilters(options)
   const embedding = options.embedding
 
   // websearch_to_tsquery accepts the same quoting and operators users already
@@ -405,8 +443,7 @@ export async function getSavedTweetsFromDb(search: string | TweetSearch = "") {
     const rows = await sql`
       SELECT id FROM tweets
       WHERE search_vector @@ websearch_to_tsquery('english', ${query})
-        AND (${author}::text IS NULL OR screen_name = ${author})
-        AND (${tag}::text IS NULL OR ${tag} = ANY(tags))
+        AND ${filterClause(sql, resolved)}
       ORDER BY
         ts_rank(search_vector, websearch_to_tsquery('english', ${query})) DESC,
         created_at DESC
@@ -424,8 +461,7 @@ export async function getSavedTweetsFromDb(search: string | TweetSearch = "") {
              ) AS rank
       FROM tweets
       WHERE search_vector @@ websearch_to_tsquery('english', ${query})
-        AND (${author}::text IS NULL OR screen_name = ${author})
-        AND (${tag}::text IS NULL OR ${tag} = ANY(tags))
+        AND ${filterClause(sql, resolved)}
       LIMIT ${RRF_WINDOW}
     ),
     semantic AS (
@@ -433,8 +469,7 @@ export async function getSavedTweetsFromDb(search: string | TweetSearch = "") {
              row_number() OVER (ORDER BY embedding <=> ${vectorLiteral}::vector) AS rank
       FROM tweets
       WHERE embedding IS NOT NULL
-        AND (${author}::text IS NULL OR screen_name = ${author})
-        AND (${tag}::text IS NULL OR ${tag} = ANY(tags))
+        AND ${filterClause(sql, resolved)}
       LIMIT ${RRF_WINDOW}
     ),
     fused AS (

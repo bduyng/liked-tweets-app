@@ -23,7 +23,7 @@ export function SearchInput({
   return (
     <InputGroup className={cn("max-w-full", className)}>
       <InputGroupInput
-        placeholder="Search..."
+        placeholder="Search...  #tag  @author"
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
