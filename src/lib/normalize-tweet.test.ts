@@ -14,10 +14,10 @@ describe("normalizeTweetForEmbed", () => {
       },
     })
 
-    expect(normalized.entities!.hashtags).toEqual([])
-    expect(normalized.entities!.urls).toEqual([])
-    expect(normalized.entities!.user_mentions).toEqual([])
-    expect(normalized.entities!.symbols).toEqual([])
+    expect(normalized.entities.hashtags).toEqual([])
+    expect(normalized.entities.urls).toEqual([])
+    expect(normalized.entities.user_mentions).toEqual([])
+    expect(normalized.entities.symbols).toEqual([])
     expect(normalized.display_text_range).toEqual([0, 12])
   })
 

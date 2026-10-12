@@ -2,6 +2,8 @@
 
 import * as React from "react"
 
+import { HugeiconsIcon } from "@hugeicons/react"
+import { AudioWave01Icon, CalendarIcon, CommandIcon, CubeIcon, Delete02Icon, HomeIcon, InboxIcon, MessageQuestionIcon, SearchIcon, Settings05Icon, SparklesIcon } from "@hugeicons/core-free-icons"
 import { NavFavorites } from "@/components/nav-favorites"
 import { NavMain } from "@/components/nav-main"
 import { NavSecondary } from "@/components/nav-secondary"
@@ -13,8 +15,6 @@ import {
   SidebarHeader,
   SidebarRail,
 } from "@/components/ui/sidebar"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { CommandIcon, AudioWave01Icon, SearchIcon, SparklesIcon, HomeIcon, InboxIcon, CalendarIcon, Settings05Icon, CubeIcon, Delete02Icon, MessageQuestionIcon } from "@hugeicons/core-free-icons"
 
 // This is sample data.
 const data = {

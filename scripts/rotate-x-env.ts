@@ -15,8 +15,6 @@ const REQUIRED_VARS = [
   "X_TWID",
 ] as const
 
-type RequiredVar = (typeof REQUIRED_VARS)[number]
-
 function normalizeHeaderName(name: string) {
   return name.trim().toLowerCase()
 }

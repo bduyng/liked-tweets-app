@@ -25,8 +25,22 @@ type TweetLike = {
   quoted_tweet?: TweetLike
 }
 
+type NormalizedTweet<T extends TweetLike> = Omit<
+  T,
+  "text" | "entities" | "quoted_tweet"
+> & {
+  text: string
+  display_text_range: [number, number]
+  entities: TweetEntities
+  quoted_tweet?: T extends { quoted_tweet?: infer Q extends TweetLike }
+    ? NormalizedTweet<Q>
+    : never
+}
+
 /** Syndication API sometimes omits entity arrays; react-tweet requires iterables. */
-export function normalizeTweetForEmbed<T extends TweetLike>(tweet: T): T {
+export function normalizeTweetForEmbed<T extends TweetLike>(
+  tweet: T
+): NormalizedTweet<T> {
   const text = tweet.text ?? ""
   let display_text_range: [number, number] = [0, text.length]
   if (Array.isArray(tweet.display_text_range)) {
@@ -36,7 +50,7 @@ export function normalizeTweetForEmbed<T extends TweetLike>(tweet: T): T {
     }
   }
 
-  const normalized = {
+  const normalized: Record<string, unknown> = {
     ...tweet,
     text,
     display_text_range,
@@ -47,5 +61,5 @@ export function normalizeTweetForEmbed<T extends TweetLike>(tweet: T): T {
     normalized.quoted_tweet = normalizeTweetForEmbed(tweet.quoted_tweet)
   }
 
-  return normalized
+  return normalized as NormalizedTweet<T>
 }

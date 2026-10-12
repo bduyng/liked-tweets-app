@@ -2,6 +2,8 @@
 
 import * as React from "react"
 
+import { HugeiconsIcon } from "@hugeicons/react"
+import { ArrowDown01Icon, PlusSignIcon } from "@hugeicons/core-free-icons"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,17 +18,15 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowDown01Icon, PlusSignIcon } from "@hugeicons/core-free-icons"
 
 export function TeamSwitcher({
   teams,
 }: {
-  teams: {
+  teams: Array<{
     name: string
     logo: React.ReactNode
     plan: string
-  }[]
+  }>
 }) {
   const [activeTeam, setActiveTeam] = React.useState(teams[0])
 

@@ -1,6 +1,6 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { neon } from "@neondatabase/serverless"
-import { readFileSync } from "fs"
-import { join } from "path"
 import { config } from "dotenv"
 
 // Load environment variables from .env.local
@@ -27,7 +27,7 @@ async function seed() {
 
   console.log("Reading tweet IDs from JSON...")
   const jsonPath = join(process.cwd(), "src/db/tweet-ids.json")
-  const tweetIds: string[] = JSON.parse(readFileSync(jsonPath, "utf-8"))
+  const tweetIds: Array<string> = JSON.parse(readFileSync(jsonPath, "utf-8"))
 
   // The JSON has newest at the top (index 0).
   // To have created_at reflect chronological order, we must insert oldest first.

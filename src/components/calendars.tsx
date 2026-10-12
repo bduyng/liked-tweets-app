@@ -2,6 +2,8 @@
 
 import * as React from "react"
 
+import { HugeiconsIcon } from "@hugeicons/react"
+import { ArrowRight01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 import {
   Collapsible,
   CollapsibleContent,
@@ -16,16 +18,14 @@ import {
   SidebarMenuItem,
   SidebarSeparator,
 } from "@/components/ui/sidebar"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowRight01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 
 export function Calendars({
   calendars,
 }: {
-  calendars: {
+  calendars: Array<{
     name: string
-    items: string[]
-  }[]
+    items: Array<string>
+  }>
 }) {
   return (
     <>

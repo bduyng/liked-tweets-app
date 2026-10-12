@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start"
-import { updateTweets, getSavedTweetsFromDb } from "./tweets.server"
+import { getSavedTweetsFromDb, updateTweets } from "./tweets.server"
 
 export const refreshTweets = createServerFn({ method: "POST" }).handler(
   async () => {

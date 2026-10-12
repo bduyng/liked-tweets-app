@@ -119,13 +119,13 @@ async function fetchLikedRawTweetIds(
       `Twitter API returned errors:`,
       JSON.stringify(data.errors, null, 2)
     )
-    const errors = data.errors as any[]
+    const errors = data.errors as Array<any>
     throw new Error(`Twitter API returned errors: ${JSON.stringify(errors[0])}`)
   }
 
   const entries =
     (get(data, "data.user.result.timeline.timeline.instructions[0].entries") as
-      | LikeEntry[]
+      | Array<LikeEntry>
       | undefined) ?? []
 
   return { data, entries }
@@ -157,7 +157,7 @@ function extractTweetData(
   return id ? { id, text } : null
 }
 
-function extractBottomCursor(entries: LikeEntry[]): string | null {
+function extractBottomCursor(entries: Array<LikeEntry>): string | null {
   const cursorEntry = entries.find((e) =>
     e.entryId?.startsWith("cursor-bottom-")
   )
@@ -178,7 +178,7 @@ export async function updateTweets() {
   console.log(`Top stored tweet ID: ${topId || "none"}`)
 
   let cursor = ""
-  let allNewIds: string[] = []
+  const allNewIds: Array<string> = []
   let foundTop = false
   let pageCount = 0
 
@@ -194,7 +194,7 @@ export async function updateTweets() {
         break
       }
 
-      const pageItems: { id: string; text: string }[] = []
+      const pageItems: Array<{ id: string; text: string }> = []
       for (const entry of entries) {
         const tweetData = extractTweetData(entry)
         if (tweetData) {
@@ -266,7 +266,7 @@ export async function updateTweets() {
 
 export async function getSavedTweetsFromDb(query: string = "") {
   const sql = getSqlClient()
-  let rows: any[]
+  let rows: Array<any>
   if (query) {
     const searchPattern = `%${query}%`
     rows = await sql`

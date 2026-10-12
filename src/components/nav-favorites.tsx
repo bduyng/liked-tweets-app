@@ -1,3 +1,5 @@
+import { HugeiconsIcon } from "@hugeicons/react"
+import { ArrowUpRightIcon, Delete02Icon, LinkIcon, MoreHorizontalCircle01Icon, StarOffIcon } from "@hugeicons/core-free-icons"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,17 +16,15 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { MoreHorizontalCircle01Icon, StarOffIcon, LinkIcon, ArrowUpRightIcon, Delete02Icon } from "@hugeicons/core-free-icons"
 
 export function NavFavorites({
   favorites,
 }: {
-  favorites: {
+  favorites: Array<{
     name: string
     url: string
     emoji: string
-  }[]
+  }>
 }) {
   const { isMobile } = useSidebar()
 

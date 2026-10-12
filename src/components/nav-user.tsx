@@ -1,5 +1,7 @@
 "use client"
 
+import { HugeiconsIcon } from "@hugeicons/react"
+import { CheckmarkBadgeIcon, CreditCardIcon, LogoutIcon, NotificationIcon, SparklesIcon, UnfoldMoreIcon } from "@hugeicons/core-free-icons"
 import {
   Avatar,
   AvatarFallback,
@@ -20,8 +22,6 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { UnfoldMoreIcon, SparklesIcon, CheckmarkBadgeIcon, CreditCardIcon, NotificationIcon, LogoutIcon } from "@hugeicons/core-free-icons"
 
 export function NavUser({
   user,

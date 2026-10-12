@@ -1,3 +1,5 @@
+import { HugeiconsIcon } from "@hugeicons/react"
+import { ArrowRight01Icon, MoreHorizontalCircle01Icon, PlusSignIcon } from "@hugeicons/core-free-icons"
 import {
   Collapsible,
   CollapsibleContent,
@@ -15,20 +17,18 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from "@/components/ui/sidebar"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowRight01Icon, PlusSignIcon, MoreHorizontalCircle01Icon } from "@hugeicons/core-free-icons"
 
 export function NavWorkspaces({
   workspaces,
 }: {
-  workspaces: {
+  workspaces: Array<{
     name: string
     emoji: React.ReactNode
-    pages: {
+    pages: Array<{
       name: string
       emoji: React.ReactNode
-    }[]
-  }[]
+    }>
+  }>
 }) {
   return (
     <SidebarGroup>

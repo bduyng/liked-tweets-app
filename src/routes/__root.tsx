@@ -1,10 +1,10 @@
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { createRootRoute } from "@tanstack/react-router";
+import { NuqsAdapter } from "nuqs/adapters/tanstack-router";
+import appCss from "../styles.css?url";
+import { TooltipProvider } from "@/components/ui/tooltip";
 
 import { RootDocument } from "@/components/root-document";
 import { NotFound } from "@/components/not-found";
-import { NuqsAdapter } from "nuqs/adapters/tanstack-router";
-import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({
   head: () => ({

@@ -1,19 +1,20 @@
-import { SearchInput } from "@/components/search-input";
-import { SidebarLeft } from "@/components/sidebar-left";
-import { SidebarRight } from "@/components/sidebar-right";
-import { TweetList, type TweetListHandle } from "@/components/tweet-list";
-import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
-import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
-import { fetchSavedTweetIds, refreshTweets } from "@/lib/tweets.functions";
 import { ArrowUp01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { parseAsString, useQueryState } from "nuqs";
 import * as React from "react";
+import { getServerlessDriverData } from "../data/db";
+import type {TweetListHandle} from "@/components/tweet-list";
+import { SearchInput } from "@/components/search-input";
+import { SidebarLeft } from "@/components/sidebar-left";
+import { SidebarRight } from "@/components/sidebar-right";
+import { TweetList  } from "@/components/tweet-list";
+import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
+import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { fetchSavedTweetIds, refreshTweets } from "@/lib/tweets.functions";
 
 // data
-import { getServerlessDriverData } from "../data/db";
 
 export const Route = createFileRoute("/")({
   validateSearch: (search: Record<string, unknown>) => {
@@ -42,15 +43,31 @@ function RouteComponent() {
     }),
   );
 
-  const [newTweetIds, setNewTweetIds] = React.useState<string[]>([]);
+  const [newTweetIds, setNewTweetIds] = React.useState<Array<string>>([]);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const isRefreshingRef = React.useRef(false);
   const [isLoading] = React.useState(false);
   const [hasMore] = React.useState(true);
 
   const tweetListRef = React.useRef<TweetListHandle>(null);
+  // Survives unmount so returning to the feed restores the reader's place
+  // instead of snapping them back to the top.
+  const scrollOffsetRef = React.useRef(0);
+  const didMountRef = React.useRef(false);
 
+  const handleScrollOffsetChange = React.useCallback((offset: number) => {
+    scrollOffsetRef.current = offset;
+  }, []);
+
+  // A new query is a new result set — start it at the top and reset the
+  // snapshot so the old offset is not restored onto unrelated content.
+  // Skipped on the first run: that is the restore path, not a new query.
   React.useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    scrollOffsetRef.current = 0;
     tweetListRef.current?.scrollToTop();
   }, [q]);
 
@@ -127,6 +144,8 @@ function RouteComponent() {
             onLoadMore={loadMore}
             hasMore={hasMore}
             isLoadingMore={isLoading}
+            initialOffset={scrollOffsetRef.current}
+            onScrollOffsetChange={handleScrollOffsetChange}
           />
           {newTweetIds.length > 0 && (
             <div className="absolute top-4 left-1/2 z-[9999] -translate-x-1/2">
