@@ -48,9 +48,15 @@ export function SafeTweet(props: SafeTweetProps) {
 
   React.useEffect(() => {
     let active = true
-    void implPromise.then((mod) => {
-      if (active) setImpl(() => mod)
-    })
+    void implPromise
+      .then((mod) => {
+        if (active) setImpl(() => mod)
+      })
+      .catch((error: unknown) => {
+        // A failed chunk load would otherwise leave every row stuck on its
+        // skeleton forever, with no signal in the console.
+        console.error("Failed to load tweet renderer", error)
+      })
     return () => {
       active = false
     }

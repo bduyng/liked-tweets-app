@@ -11,6 +11,9 @@
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx}\"",
     "typecheck": "tsc --noEmit",
     "db:seed": "tsx src/data/seed.ts",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "db:backfill": "tsx scripts/backfill.ts",
+    "db:embed": "tsx scripts/embed.ts",
     "xenv:rotate": "tsx scripts/rotate-x-env.ts --both",
     "xenv:rotate:file": "tsx scripts/rotate-x-env.ts --both --input scripts/fetch.ts",
     "doctor": "npx react-doctor@latest"

@@ -9,8 +9,12 @@ export const refreshTweets = createServerFn({ method: "POST" }).handler(
 )
 
 export const fetchSavedTweetIds = createServerFn({ method: "GET" }).handler(
-  async (args: any) => {
-    const query = args?.data || ""
-    return getSavedTweetsFromDb(query)
+  async ({ data }: { data: unknown }) => {
+    // Callers may send a bare query string (the original shape) or a full
+    // search object.
+    if (typeof data === "string") {
+      return getSavedTweetsFromDb(data)
+    }
+    return getSavedTweetsFromDb((data ?? {}) as Record<string, unknown>)
   }
 )

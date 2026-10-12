@@ -20,11 +20,28 @@ export const Route = createFileRoute("/")({
   validateSearch: (search: Record<string, unknown>) => {
     return {
       q: (search.q as string) || "",
+      // Optional filters. Exposed as query params so a filtered view is
+      // linkable; the input UI still only drives `q` for now.
+      author: (search.author as string) || undefined,
+      tag: (search.tag as string) || undefined,
+      sort: search.sort === "recent" ? ("recent" as const) : ("liked" as const),
     };
   },
-  loaderDeps: ({ search: { q } }) => ({ q }),
-  loader: async ({ deps: { q } }) => {
-    const savedTweetIds = await (fetchSavedTweetIds as any)({ data: q });
+  loaderDeps: ({ search }) => ({
+    q: search.q,
+    author: search.author,
+    tag: search.tag,
+    sort: search.sort,
+  }),
+  loader: async ({ deps }) => {
+    const savedTweetIds = await (fetchSavedTweetIds as any)({
+      data: {
+        query: deps.q,
+        author: deps.author,
+        tag: deps.tag,
+        sort: deps.sort,
+      },
+    });
     const dbVersion = await getServerlessDriverData();
     return { savedTweetIds, dbVersion };
   },

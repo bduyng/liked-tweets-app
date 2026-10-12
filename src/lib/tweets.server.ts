@@ -35,10 +35,7 @@ function saveRawResponse(data: any, pageCount: number) {
   }
 }
 
-async function fetchLikedRawTweetIds(
-  cursor: string = "",
-  pageCount?: number
-) {
+async function fetchLikedRawTweetIds(cursor: string = "", pageCount?: number) {
   const params = new URLSearchParams({
     variables: JSON.stringify({
       userId: "2446856382",
@@ -125,19 +122,51 @@ async function fetchLikedRawTweetIds(
 
   const entries =
     (get(data, "data.user.result.timeline.timeline.instructions[0].entries") as
-      | Array<LikeEntry>
-      | undefined) ?? []
+      Array<LikeEntry> | undefined) ?? []
 
   return { data, entries }
 }
 
-function extractTweetData(
-  entry: LikeEntry
-): { id: string; text: string } | null {
+type ExtractedTweet = {
+  id: string
+  text: string
+  posted_at: string | null
+  screen_name: string | null
+  author_name: string | null
+  lang: string | null
+  tags: string[]
+  retweet_count: number | null
+  like_count: number | null
+  reply_count: number | null
+  quote_count: number | null
+  has_media: boolean | null
+}
+
+// X no longer returns hashtag entities on the likes timeline, so the text is
+// the only place hashtags can be read from.
+function parseTags(text: string): string[] {
+  const tags = text.match(/#(\w+)/g) ?? []
+  return [...new Set(tags.map((t) => t.slice(1).toLowerCase()))]
+}
+
+function extractTweetData(entry: LikeEntry): ExtractedTweet | null {
   const result = get(entry, "content.itemContent.tweet_results.result")
   if (!result) {
     if (entry.entryId?.startsWith("tweet-")) {
-      return { id: entry.entryId.replace("tweet-", ""), text: "" }
+      return {
+        id: entry.entryId.replace("tweet-", ""),
+        text: "",
+        posted_at: null,
+        screen_name: null,
+        author_name: null,
+        lang: null,
+        tags: [],
+        retweet_count: null,
+        like_count: null,
+        reply_count: null,
+        quote_count: null,
+        has_media: null,
+      }
     }
     return null
   }
@@ -145,16 +174,33 @@ function extractTweetData(
   // Handle regular tweets and TweetWithVisibilityResults
   const tweet = result.__typename === "Tweet" ? result : result.tweet
   const id = tweet?.rest_id || tweet?.legacy?.id_str
+  if (!id) return null
 
-  const screenName = tweet?.core?.user_results?.result?.core?.screen_name
-  const fullText = tweet?.legacy?.full_text
+  const legacy = tweet?.legacy ?? {}
+  // Long posts keep the full body in note_tweet; full_text is truncated.
+  const text: string =
+    legacy.full_text ||
+    tweet?.note_tweet?.note_tweet_results?.result?.text ||
+    ""
 
-  let text = ""
-  if (screenName && fullText) {
-    text = `@${screenName}:${fullText}`
+  const author = tweet?.core?.user_results?.result?.core ?? {}
+
+  return {
+    id,
+    text,
+    posted_at: legacy.created_at ?? null,
+    screen_name: author.screen_name ?? null,
+    author_name: author.name ?? null,
+    lang: legacy.lang ?? null,
+    tags: parseTags(text),
+    retweet_count: legacy.retweet_count ?? null,
+    like_count: legacy.favorite_count ?? null,
+    reply_count: legacy.reply_count ?? null,
+    quote_count: legacy.quote_count ?? null,
+    has_media:
+      (legacy.extended_entities?.media?.length ?? 0) > 0 ||
+      (tweet?.entities?.media?.length ?? 0) > 0,
   }
-
-  return id ? { id, text } : null
 }
 
 function extractBottomCursor(entries: Array<LikeEntry>): string | null {
@@ -194,7 +240,7 @@ export async function updateTweets() {
         break
       }
 
-      const pageItems: Array<{ id: string; text: string }> = []
+      const pageItems: Array<ExtractedTweet> = []
       for (const entry of entries) {
         const tweetData = extractTweetData(entry)
         if (tweetData) {
@@ -221,9 +267,32 @@ export async function updateTweets() {
           const timestampStr = lastTimestamp.toISOString()
 
           const result = await sql`
-            INSERT INTO tweets (id, text, created_at) 
-            VALUES (${item.id}, ${item.text}, ${timestampStr}) 
-            ON CONFLICT (id) DO UPDATE SET text = EXCLUDED.text
+            INSERT INTO tweets (
+              id, text, created_at, posted_at, screen_name, author_name,
+              lang, tags, retweet_count, like_count, reply_count, quote_count,
+              has_media
+            )
+            VALUES (
+              ${item.id}, ${item.text}, ${timestampStr}, ${item.posted_at},
+              ${item.screen_name}, ${item.author_name}, ${item.lang},
+              ${item.tags}, ${item.retweet_count}, ${item.like_count},
+              ${item.reply_count}, ${item.quote_count}, ${item.has_media}
+            )
+            ON CONFLICT (id) DO UPDATE SET
+              -- A re-fetch that comes back without a body must not erase what
+              -- we already have, so text and its derived tags are only
+              -- replaced when the new payload actually carries content.
+              text          = CASE WHEN btrim(EXCLUDED.text) <> '' THEN EXCLUDED.text ELSE tweets.text END,
+              tags          = CASE WHEN btrim(EXCLUDED.text) <> '' THEN EXCLUDED.tags ELSE tweets.tags END,
+              posted_at     = COALESCE(EXCLUDED.posted_at, tweets.posted_at),
+              screen_name   = COALESCE(EXCLUDED.screen_name, tweets.screen_name),
+              author_name   = COALESCE(EXCLUDED.author_name, tweets.author_name),
+              lang          = COALESCE(EXCLUDED.lang, tweets.lang),
+              retweet_count = COALESCE(EXCLUDED.retweet_count, tweets.retweet_count),
+              like_count    = COALESCE(EXCLUDED.like_count, tweets.like_count),
+              reply_count   = COALESCE(EXCLUDED.reply_count, tweets.reply_count),
+              quote_count   = COALESCE(EXCLUDED.quote_count, tweets.quote_count),
+              has_media     = COALESCE(EXCLUDED.has_media, tweets.has_media)
             RETURNING id
           `
           if (result.length > 0) {
@@ -264,18 +333,124 @@ export async function updateTweets() {
   return allNewIds
 }
 
-export async function getSavedTweetsFromDb(query: string = "") {
-  const sql = getSqlClient()
-  let rows: Array<any>
-  if (query) {
-    const searchPattern = `%${query}%`
-    rows = await sql`
-      SELECT id FROM tweets 
-      WHERE text ILIKE ${searchPattern} 
-      ORDER BY created_at DESC, id DESC
-    `
-  } else {
-    rows = await sql`SELECT id FROM tweets ORDER BY created_at DESC, id DESC`
+export type TweetSearch = {
+  query?: string
+  author?: string
+  tag?: string
+  /** "recent" sorts by real publish time; "liked" keeps the capture order. */
+  sort?: "recent" | "liked"
+  limit?: number
+  /**
+   * Embedding of the query, used as the semantic arm of a hybrid search.
+   * Omit it and search falls back to lexical only — the semantic half simply
+   * contributes no results rather than erroring.
+   */
+  embedding?: Array<number> | null
+}
+
+export type SearchOptions = Omit<TweetSearch, "embedding">
+
+/** Reciprocal Rank Fusion constant. 60 is the value from the original paper. */
+const RRF_K = 60
+
+/** How many rows each arm contributes before fusion. */
+const RRF_WINDOW = 50
+
+function toFilters(options: SearchOptions) {
+  return {
+    author: options.author ?? null,
+    tag: options.tag ?? null,
   }
+}
+
+/**
+ * Returns tweet ids for the feed.
+ *
+ * With no query: newest liked tweets in capture order.
+ * With a query: full-text search, which — unlike the previous ILIKE '%q%' —
+ * matches on whole words and can use the GIN index. If an embedding is also
+ * supplied, the two result sets are fused with Reciprocal Rank Fusion so that
+ * semantic matches surface alongside literal ones.
+ */
+export async function getSavedTweetsFromDb(search: string | TweetSearch = "") {
+  const sql = getSqlClient()
+
+  const options: TweetSearch =
+    typeof search === "string" ? { query: search } : (search ?? {})
+  const query = options.query?.trim() ?? ""
+  const limit = Math.min(options.limit ?? 5000, 5000)
+  const order =
+    options.sort === "recent"
+      ? sql`posted_at DESC NULLS LAST, id DESC`
+      : sql`created_at DESC, id DESC`
+
+  if (!query) {
+    const { author, tag } = toFilters(options)
+    const rows = await sql`
+      SELECT id FROM tweets
+      WHERE (${author}::text IS NULL OR screen_name = ${author})
+        AND (${tag}::text IS NULL OR ${tag} = ANY(tags))
+      ORDER BY ${order}
+      LIMIT ${limit}
+    `
+    return rows.map((row) => row.id as string)
+  }
+
+  const { author, tag } = toFilters(options)
+  const embedding = options.embedding
+
+  // websearch_to_tsquery accepts the same quoting and operators users already
+  // know from search engines, and degrades gracefully on odd input.
+  if (!embedding || embedding.length === 0) {
+    const rows = await sql`
+      SELECT id FROM tweets
+      WHERE search_vector @@ websearch_to_tsquery('english', ${query})
+        AND (${author}::text IS NULL OR screen_name = ${author})
+        AND (${tag}::text IS NULL OR ${tag} = ANY(tags))
+      ORDER BY
+        ts_rank(search_vector, websearch_to_tsquery('english', ${query})) DESC,
+        created_at DESC
+      LIMIT ${limit}
+    `
+    return rows.map((row) => row.id as string)
+  }
+
+  const vectorLiteral = `[${embedding.join(",")}]`
+  const rows = await sql`
+    WITH lexical AS (
+      SELECT id,
+             row_number() OVER (
+               ORDER BY ts_rank(search_vector, websearch_to_tsquery('english', ${query})) DESC
+             ) AS rank
+      FROM tweets
+      WHERE search_vector @@ websearch_to_tsquery('english', ${query})
+        AND (${author}::text IS NULL OR screen_name = ${author})
+        AND (${tag}::text IS NULL OR ${tag} = ANY(tags))
+      LIMIT ${RRF_WINDOW}
+    ),
+    semantic AS (
+      SELECT id,
+             row_number() OVER (ORDER BY embedding <=> ${vectorLiteral}::vector) AS rank
+      FROM tweets
+      WHERE embedding IS NOT NULL
+        AND (${author}::text IS NULL OR screen_name = ${author})
+        AND (${tag}::text IS NULL OR ${tag} = ANY(tags))
+      LIMIT ${RRF_WINDOW}
+    ),
+    fused AS (
+      SELECT id, sum(1.0 / (${RRF_K} + rank)) AS score
+      FROM (
+        SELECT id, rank FROM lexical
+        UNION ALL
+        SELECT id, rank FROM semantic
+      ) AS arms
+      GROUP BY id
+    )
+    SELECT f.id
+    FROM fused f
+    JOIN tweets t ON t.id = f.id
+    ORDER BY f.score DESC, t.created_at DESC
+    LIMIT ${limit}
+  `
   return rows.map((row) => row.id as string)
 }
