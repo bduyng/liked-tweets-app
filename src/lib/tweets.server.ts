@@ -123,7 +123,8 @@ async function fetchLikedRawTweetIds(cursor: string = "", pageCount?: number) {
 
   const entries =
     (get(data, "data.user.result.timeline.timeline.instructions[0].entries") as
-      Array<LikeEntry> | undefined) ?? []
+      | Array<LikeEntry>
+      | undefined) ?? []
 
   return { data, entries }
 }

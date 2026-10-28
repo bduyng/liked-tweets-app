@@ -14,7 +14,9 @@ export function StaticServerFunctionPage() {
       </p>
 
       <div className="mt-12">
-        <h2 className="text-lg font-semibold text-primary">Postgres version:</h2>
+        <h2 className="text-lg font-semibold text-primary">
+          Postgres version:
+        </h2>
         <p className="mt-2 rounded-md bg-muted p-4 font-mono">{data}</p>
       </div>
     </div>

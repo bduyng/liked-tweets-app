@@ -31,7 +31,10 @@ function stripQuotes(value: string) {
 }
 
 function parseCookie(cookieHeader: string) {
-  const parts = cookieHeader.split(";").map((p) => p.trim()).filter(Boolean)
+  const parts = cookieHeader
+    .split(";")
+    .map((p) => p.trim())
+    .filter(Boolean)
   const kv = new Map<string, string>()
   for (const part of parts) {
     const idx = part.indexOf("=")
@@ -83,7 +86,10 @@ function extractBalancedBlock(text: string, openBraceIndex: number): string {
   throw new Error("Could not find closing brace for headers object")
 }
 
-function extractHeaderValue(text: string, headerName: string): string | undefined {
+function extractHeaderValue(
+  text: string,
+  headerName: string
+): string | undefined {
   const escaped = headerName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   const keyPattern = `(?:["']${escaped}["']|${escaped})`
 
@@ -157,7 +163,9 @@ function parseFetchSnippet(text: string): ParsedRequest {
   }
 
   if (Object.keys(headers).length === 0) {
-    throw new Error(`Found headers block but could not parse any header entries`)
+    throw new Error(
+      `Found headers block but could not parse any header entries`
+    )
   }
 
   return { headers }
@@ -276,7 +284,9 @@ function vercelUpsert(envName: string, value: string, target: string) {
   })
 
   if (add.status !== 0) {
-    throw new Error(`Failed to set ${envName} on Vercel (${target}): ${add.stderr}`)
+    throw new Error(
+      `Failed to set ${envName} on Vercel (${target}): ${add.stderr}`
+    )
   }
 }
 
@@ -315,7 +325,8 @@ async function main() {
   const envFile = (args.get("envFile") as string) || ".env"
   const target = ((args.get("target") as string) || "production").trim()
 
-  const doLocal = Boolean(args.get("local")) || Boolean(args.get("both")) || !args.get("prod")
+  const doLocal =
+    Boolean(args.get("local")) || Boolean(args.get("both")) || !args.get("prod")
   const doProd = Boolean(args.get("prod")) || Boolean(args.get("both"))
 
   const inputPath = (args.get("input") as string) || ""
@@ -342,7 +353,9 @@ async function main() {
       vercelUpsert(k, v, target)
       console.log(`Updated ${k} on Vercel (${target})`)
     }
-    console.log("Done. Trigger a new Vercel deployment to apply runtime env changes.")
+    console.log(
+      "Done. Trigger a new Vercel deployment to apply runtime env changes."
+    )
   }
 }
 

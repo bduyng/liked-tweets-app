@@ -1,63 +1,70 @@
-"use client";
+"use client"
 
-import { useVirtualizer } from "@tanstack/react-virtual";
-import type { VirtualItem } from "@tanstack/react-virtual";
-import * as React from "react";
-import { SafeTweet } from "@/components/safe-tweet";
+import { useVirtualizer } from "@tanstack/react-virtual"
+import type { VirtualItem } from "@tanstack/react-virtual"
+import * as React from "react"
+import { SafeTweet } from "@/components/safe-tweet"
 
 interface TweetListProps {
-  tweetIds: Array<string>;
-  onLoadMore?: () => void;
-  hasMore?: boolean;
-  isLoadingMore?: boolean;
+  tweetIds: Array<string>
+  onLoadMore?: () => void
+  hasMore?: boolean
+  isLoadingMore?: boolean
   /** Offset to restore on mount, so a remount lands where the user left off. */
-  initialOffset?: number;
+  initialOffset?: number
   /** Reports the live scroll offset so the owner can snapshot it. */
-  onScrollOffsetChange?: (offset: number) => void;
+  onScrollOffsetChange?: (offset: number) => void
 }
 
 export interface TweetListHandle {
-  scrollToTop: () => void;
-  getScrollOffset: () => number;
-  scrollToOffset: (offset: number, behavior?: ScrollBehavior) => void;
+  scrollToTop: () => void
+  getScrollOffset: () => number
+  scrollToOffset: (offset: number, behavior?: ScrollBehavior) => void
 }
 
-const LOADER_KEY = "loader-row";
-const DEFAULT_ESTIMATE = 320;
+const LOADER_KEY = "loader-row"
+const DEFAULT_ESTIMATE = 320
 
 function isLoaderIndex(index: number, tweetCount: number) {
-  return index >= tweetCount;
+  return index >= tweetCount
 }
 
 export const TweetList = React.forwardRef<TweetListHandle, TweetListProps>(
   function TweetList(
-    { tweetIds, onLoadMore, hasMore, isLoadingMore, initialOffset, onScrollOffsetChange },
-    ref,
+    {
+      tweetIds,
+      onLoadMore,
+      hasMore,
+      isLoadingMore,
+      initialOffset,
+      onScrollOffsetChange,
+    },
+    ref
   ) {
-    const parentRef = React.useRef<HTMLDivElement>(null);
-    const tweetCount = tweetIds.length;
-    const showLoaderRow = hasMore === true;
-    const count = tweetCount + (showLoaderRow ? 1 : 0);
+    const parentRef = React.useRef<HTMLDivElement>(null)
+    const tweetCount = tweetIds.length
+    const showLoaderRow = hasMore === true
+    const count = tweetCount + (showLoaderRow ? 1 : 0)
 
     // Real measured heights, keyed by tweet id, shared for the life of the
     // component. A row that scrolls back into view is re-created from the
     // skeleton, but it is *reserved* its real height immediately — so it never
     // re-measures as a placeholder and collapses the rows beneath it.
-    const measuredHeightsRef = React.useRef(new Map<string, number>());
+    const measuredHeightsRef = React.useRef(new Map<string, number>())
 
     const getItemKey = React.useCallback(
       (index: number) =>
         isLoaderIndex(index, tweetCount) ? LOADER_KEY : tweetIds[index],
-      [tweetCount, tweetIds],
-    );
+      [tweetCount, tweetIds]
+    )
 
     const estimateSize = React.useCallback(
       (index: number) => {
-        const key = getItemKey(index);
-        return measuredHeightsRef.current.get(key) ?? DEFAULT_ESTIMATE;
+        const key = getItemKey(index)
+        return measuredHeightsRef.current.get(key) ?? DEFAULT_ESTIMATE
       },
-      [getItemKey],
-    );
+      [getItemKey]
+    )
 
     // Keyed by tweet id, not index. When newer tweets are prepended the
     // indexes shift, and index keys would make React remount every row —
@@ -69,7 +76,7 @@ export const TweetList = React.forwardRef<TweetListHandle, TweetListProps>(
       overscan: 6,
       getItemKey,
       initialOffset: initialOffset ?? 0,
-    });
+    })
 
     // `shouldAdjustScrollPositionOnItemSizeChange` is an instance property,
     // not a constructor option.
@@ -86,75 +93,80 @@ export const TweetList = React.forwardRef<TweetListHandle, TweetListProps>(
     React.useLayoutEffect(() => {
       virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (
         item: VirtualItem,
-        delta: number,
+        delta: number
       ) => {
-        if (delta === 0) return false;
-        const scrollEl = parentRef.current;
-        if (!scrollEl) return false;
-        return item.start + item.size <= scrollEl.scrollTop;
-      };
-    }, [virtualizer]);
+        if (delta === 0) return false
+        const scrollEl = parentRef.current
+        if (!scrollEl) return false
+        return item.start + item.size <= scrollEl.scrollTop
+      }
+    }, [virtualizer])
 
-    const virtualItems = virtualizer.getVirtualItems();
-    const lastIndex = virtualItems[virtualItems.length - 1]?.index ?? -1;
+    const virtualItems = virtualizer.getVirtualItems()
+    const lastIndex = virtualItems[virtualItems.length - 1]?.index ?? -1
 
     // Persist each row's real height so a later remount reserves the right
     // space up front instead of collapsing to the skeleton's height. Written
     // to a ref with no re-render: `estimateSize` reads it lazily, and letting
     // this trigger a render would loop with the measurement pass.
     React.useEffect(() => {
-      const cache = virtualizer.itemSizeCache;
+      const cache = virtualizer.itemSizeCache
       cache.forEach((size, key) => {
         if (typeof key === "string" && key !== LOADER_KEY) {
-          measuredHeightsRef.current.set(key, size);
+          measuredHeightsRef.current.set(key, size)
         }
-      });
-    }, [virtualizer, virtualItems]);
+      })
+    }, [virtualizer, virtualItems])
 
     // Restore the saved offset once the scroll element exists. Reading it
     // during render is too early — the ref is still null on first paint.
-    const didRestoreRef = React.useRef(false);
+    const didRestoreRef = React.useRef(false)
     React.useEffect(() => {
-      if (didRestoreRef.current) return;
-      const el = parentRef.current;
-      if (!el || initialOffset == null) return;
-      didRestoreRef.current = true;
+      if (didRestoreRef.current) return
+      const el = parentRef.current
+      if (!el || initialOffset == null) return
+      didRestoreRef.current = true
       if (initialOffset > 0) {
-        virtualizer.scrollToOffset(initialOffset, { behavior: "instant" });
-        onScrollOffsetChange?.(initialOffset);
+        virtualizer.scrollToOffset(initialOffset, { behavior: "instant" })
+        onScrollOffsetChange?.(initialOffset)
       }
-    }, [initialOffset, virtualizer, onScrollOffsetChange]);
+    }, [initialOffset, virtualizer, onScrollOffsetChange])
 
     React.useEffect(() => {
-      const el = parentRef.current;
-      if (!el || !onScrollOffsetChange) return;
-      const handleScroll = () => onScrollOffsetChange(el.scrollTop);
-      el.addEventListener("scroll", handleScroll, { passive: true });
-      return () => el.removeEventListener("scroll", handleScroll);
-    }, [onScrollOffsetChange]);
+      const el = parentRef.current
+      if (!el || !onScrollOffsetChange) return
+      const handleScroll = () => onScrollOffsetChange(el.scrollTop)
+      el.addEventListener("scroll", handleScroll, { passive: true })
+      return () => el.removeEventListener("scroll", handleScroll)
+    }, [onScrollOffsetChange])
 
     // Depend on the resolved index, not the `virtualItems` array identity,
     // so a re-render triggered by measurement cannot re-fire the fetch.
     React.useEffect(() => {
-      if (lastIndex < 0) return;
-      if (lastIndex >= tweetCount - 1 && hasMore && !isLoadingMore && onLoadMore) {
-        onLoadMore();
+      if (lastIndex < 0) return
+      if (
+        lastIndex >= tweetCount - 1 &&
+        hasMore &&
+        !isLoadingMore &&
+        onLoadMore
+      ) {
+        onLoadMore()
       }
-    }, [lastIndex, tweetCount, hasMore, isLoadingMore, onLoadMore]);
+    }, [lastIndex, tweetCount, hasMore, isLoadingMore, onLoadMore])
 
     React.useImperativeHandle(
       ref,
       () => ({
         scrollToTop: () => {
-          parentRef.current?.scrollTo({ top: 0, behavior: "instant" });
+          parentRef.current?.scrollTo({ top: 0, behavior: "instant" })
         },
         getScrollOffset: () => parentRef.current?.scrollTop ?? 0,
         scrollToOffset: (offset, behavior = "instant") => {
-          parentRef.current?.scrollTo({ top: offset, behavior });
+          parentRef.current?.scrollTo({ top: offset, behavior })
         },
       }),
-      [],
-    );
+      []
+    )
 
     return (
       <div
@@ -169,8 +181,8 @@ export const TweetList = React.forwardRef<TweetListHandle, TweetListProps>(
           }}
         >
           {virtualItems.map((virtualItem) => {
-            const isLoaderRow = isLoaderIndex(virtualItem.index, tweetCount);
-            const tweetId = tweetIds[virtualItem.index];
+            const isLoaderRow = isLoaderIndex(virtualItem.index, tweetCount)
+            const tweetId = tweetIds[virtualItem.index]
 
             return (
               <div
@@ -195,13 +207,13 @@ export const TweetList = React.forwardRef<TweetListHandle, TweetListProps>(
                   )}
                 </div>
               </div>
-            );
+            )
           })}
         </div>
       </div>
-    );
-  },
-);
+    )
+  }
+)
 
 /**
  * Skeleton shaped like a tweet.
@@ -234,5 +246,5 @@ function TweetSkeleton({ isLoading = false }: { isLoading?: boolean }) {
         <div className="mt-2 aspect-video w-full animate-pulse rounded-xl bg-muted/60" />
       </div>
     </div>
-  );
+  )
 }

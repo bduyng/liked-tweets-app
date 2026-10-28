@@ -3,7 +3,19 @@
 import * as React from "react"
 
 import { HugeiconsIcon } from "@hugeicons/react"
-import { AudioWave01Icon, CalendarIcon, CommandIcon, CubeIcon, Delete02Icon, HomeIcon, InboxIcon, MessageQuestionIcon, SearchIcon, Settings05Icon, SparklesIcon } from "@hugeicons/core-free-icons"
+import {
+  AudioWave01Icon,
+  CalendarIcon,
+  CommandIcon,
+  CubeIcon,
+  Delete02Icon,
+  HomeIcon,
+  InboxIcon,
+  MessageQuestionIcon,
+  SearchIcon,
+  Settings05Icon,
+  SparklesIcon,
+} from "@hugeicons/core-free-icons"
 import type { SearchHistoryEntry } from "@/lib/search-history"
 import { NavBookmarks } from "@/components/nav-bookmarks"
 import { NavMain } from "@/components/nav-main"
@@ -22,23 +34,17 @@ const data = {
   teams: [
     {
       name: "Acme Inc",
-      logo: (
-        <HugeiconsIcon icon={CommandIcon} strokeWidth={2} />
-      ),
+      logo: <HugeiconsIcon icon={CommandIcon} strokeWidth={2} />,
       plan: "Enterprise",
     },
     {
       name: "Acme Corp.",
-      logo: (
-        <HugeiconsIcon icon={AudioWave01Icon} strokeWidth={2} />
-      ),
+      logo: <HugeiconsIcon icon={AudioWave01Icon} strokeWidth={2} />,
       plan: "Startup",
     },
     {
       name: "Evil Corp.",
-      logo: (
-        <HugeiconsIcon icon={CommandIcon} strokeWidth={2} />
-      ),
+      logo: <HugeiconsIcon icon={CommandIcon} strokeWidth={2} />,
       plan: "Free",
     },
   ],
@@ -46,31 +52,23 @@ const data = {
     {
       title: "Search",
       url: "#",
-      icon: (
-        <HugeiconsIcon icon={SearchIcon} strokeWidth={2} />
-      ),
+      icon: <HugeiconsIcon icon={SearchIcon} strokeWidth={2} />,
     },
     {
       title: "Ask AI",
       url: "#",
-      icon: (
-        <HugeiconsIcon icon={SparklesIcon} strokeWidth={2} />
-      ),
+      icon: <HugeiconsIcon icon={SparklesIcon} strokeWidth={2} />,
     },
     {
       title: "Home",
       url: "#",
-      icon: (
-        <HugeiconsIcon icon={HomeIcon} strokeWidth={2} />
-      ),
+      icon: <HugeiconsIcon icon={HomeIcon} strokeWidth={2} />,
       isActive: true,
     },
     {
       title: "Inbox",
       url: "#",
-      icon: (
-        <HugeiconsIcon icon={InboxIcon} strokeWidth={2} />
-      ),
+      icon: <HugeiconsIcon icon={InboxIcon} strokeWidth={2} />,
       badge: "10",
     },
   ],
@@ -78,37 +76,27 @@ const data = {
     {
       title: "Calendar",
       url: "#",
-      icon: (
-        <HugeiconsIcon icon={CalendarIcon} strokeWidth={2} />
-      ),
+      icon: <HugeiconsIcon icon={CalendarIcon} strokeWidth={2} />,
     },
     {
       title: "Settings",
       url: "#",
-      icon: (
-        <HugeiconsIcon icon={Settings05Icon} strokeWidth={2} />
-      ),
+      icon: <HugeiconsIcon icon={Settings05Icon} strokeWidth={2} />,
     },
     {
       title: "Templates",
       url: "#",
-      icon: (
-        <HugeiconsIcon icon={CubeIcon} strokeWidth={2} />
-      ),
+      icon: <HugeiconsIcon icon={CubeIcon} strokeWidth={2} />,
     },
     {
       title: "Trash",
       url: "#",
-      icon: (
-        <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
-      ),
+      icon: <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />,
     },
     {
       title: "Help",
       url: "#",
-      icon: (
-        <HugeiconsIcon icon={MessageQuestionIcon} strokeWidth={2} />
-      ),
+      icon: <HugeiconsIcon icon={MessageQuestionIcon} strokeWidth={2} />,
     },
   ],
   workspaces: [

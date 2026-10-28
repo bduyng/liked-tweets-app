@@ -1,12 +1,15 @@
 "use client"
 
 import { HugeiconsIcon } from "@hugeicons/react"
-import { CheckmarkBadgeIcon, CreditCardIcon, LogoutIcon, NotificationIcon, SparklesIcon, UnfoldMoreIcon } from "@hugeicons/core-free-icons"
 import {
-  Avatar,
-  AvatarFallback,
-  AvatarImage,
-} from "@/components/ui/avatar"
+  CheckmarkBadgeIcon,
+  CreditCardIcon,
+  LogoutIcon,
+  NotificationIcon,
+  SparklesIcon,
+  UnfoldMoreIcon,
+} from "@hugeicons/core-free-icons"
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,7 +54,11 @@ export function NavUser({
                 <span className="truncate font-medium">{user.name}</span>
                 <span className="truncate text-xs">{user.email}</span>
               </div>
-              <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={2} className="ml-auto size-4" />
+              <HugeiconsIcon
+                icon={UnfoldMoreIcon}
+                strokeWidth={2}
+                className="ml-auto size-4"
+              />
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent

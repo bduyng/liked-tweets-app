@@ -42,7 +42,11 @@ export function Calendars({
               >
                 <CollapsibleTrigger>
                   {calendar.name}{" "}
-                  <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} className="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90" />
+                  <HugeiconsIcon
+                    icon={ArrowRight01Icon}
+                    strokeWidth={2}
+                    className="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90"
+                  />
                 </CollapsibleTrigger>
               </SidebarGroupLabel>
               <CollapsibleContent>
@@ -55,7 +59,11 @@ export function Calendars({
                             data-active={index < 2}
                             className="group/calendar-item flex aspect-square size-4 shrink-0 items-center justify-center rounded-xs border border-sidebar-border text-sidebar-primary-foreground data-[active=true]:border-sidebar-primary data-[active=true]:bg-sidebar-primary"
                           >
-                            <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} className="hidden size-3 group-data-[active=true]/calendar-item:block" />
+                            <HugeiconsIcon
+                              icon={Tick02Icon}
+                              strokeWidth={2}
+                              className="hidden size-3 group-data-[active=true]/calendar-item:block"
+                            />
                           </div>
                           {item}
                         </SidebarMenuButton>

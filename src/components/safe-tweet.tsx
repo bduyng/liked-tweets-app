@@ -13,9 +13,10 @@ type ImplComponent = React.ComponentType<
 // Previously each mounted row ran its own dynamic import, so a row scrolling
 // back into view remounted, re-imported, and re-fetched — which is what made
 // the feed lurch as the reader scrolled upward.
-const implPromise: Promise<ImplComponent> = import(
-  "@/components/safe-tweet-impl"
-).then((mod) => mod.SafeTweetImpl as ImplComponent)
+const implPromise: Promise<ImplComponent> =
+  import("@/components/safe-tweet-impl").then(
+    (mod) => mod.SafeTweetImpl as ImplComponent
+  )
 
 /**
  * Placeholder shaped like a real tweet.

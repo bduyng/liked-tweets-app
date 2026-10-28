@@ -1,39 +1,42 @@
-import { faker } from "@faker-js/faker";
-import * as React from "react";
-import { createRoot } from "react-dom/client";
+import { faker } from "@faker-js/faker"
+import * as React from "react"
+import { createRoot } from "react-dom/client"
 
-import { useVirtualizer, useWindowVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer, useWindowVirtualizer } from "@tanstack/react-virtual"
 
-import "./index.css";
+import "./index.css"
 
-const randomNumber = (min: number, max: number) => faker.number.int({ min, max });
+const randomNumber = (min: number, max: number) =>
+  faker.number.int({ min, max })
 
-const sentences = new Array(10000).fill(true).map(() => faker.lorem.sentence(randomNumber(20, 70)));
+const sentences = new Array(10000)
+  .fill(true)
+  .map(() => faker.lorem.sentence(randomNumber(20, 70)))
 
 export function RowVirtualizerDynamic() {
-  const parentRef = React.useRef<HTMLDivElement>(null);
+  const parentRef = React.useRef<HTMLDivElement>(null)
 
-  const [enabled, setEnabled] = React.useState(true);
+  const [enabled, setEnabled] = React.useState(true)
 
-  const count = sentences.length;
+  const count = sentences.length
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 45,
     enabled,
-  });
+  })
 
   React.useEffect(() => {
-    virtualizer.scrollToIndex(count - 1, { align: "end" });
-  }, []);
+    virtualizer.scrollToIndex(count - 1, { align: "end" })
+  }, [])
 
-  const items = virtualizer.getVirtualItems();
+  const items = virtualizer.getVirtualItems()
 
   return (
     <div>
       <button
         onClick={() => {
-          virtualizer.scrollToIndex(0);
+          virtualizer.scrollToIndex(0)
         }}
       >
         scroll to the top
@@ -41,7 +44,7 @@ export function RowVirtualizerDynamic() {
       <span style={{ padding: "0 4px" }} />
       <button
         onClick={() => {
-          virtualizer.scrollToIndex(count / 2, { behavior: "smooth" });
+          virtualizer.scrollToIndex(count / 2, { behavior: "smooth" })
         }}
       >
         scroll to the middle
@@ -49,7 +52,7 @@ export function RowVirtualizerDynamic() {
       <span style={{ padding: "0 4px" }} />
       <button
         onClick={() => {
-          virtualizer.scrollToIndex(count - 1);
+          virtualizer.scrollToIndex(count - 1)
         }}
       >
         scroll to the end
@@ -57,7 +60,7 @@ export function RowVirtualizerDynamic() {
       <span style={{ padding: "0 4px" }} />
       <button
         onClick={() => {
-          setEnabled((prev) => !prev);
+          setEnabled((prev) => !prev)
         }}
       >
         turn {enabled ? "off" : "on"} virtualizer
@@ -95,7 +98,9 @@ export function RowVirtualizerDynamic() {
                 key={virtualRow.key}
                 data-index={virtualRow.index}
                 ref={virtualizer.measureElement}
-                className={virtualRow.index % 2 ? "ListItemOdd" : "ListItemEven"}
+                className={
+                  virtualRow.index % 2 ? "ListItemOdd" : "ListItemEven"
+                }
               >
                 <div style={{ padding: "10px 0" }}>
                   <div>Row {virtualRow.index}</div>
@@ -107,22 +112,26 @@ export function RowVirtualizerDynamic() {
         </div>
       </div>
     </div>
-  );
+  )
 }
 
 export function ColumnVirtualizerDynamic() {
-  const parentRef = React.useRef<HTMLDivElement | null>(null);
+  const parentRef = React.useRef<HTMLDivElement | null>(null)
 
   const virtualizer = useVirtualizer({
     horizontal: true,
     count: sentences.length,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 45,
-  });
+  })
 
   return (
     <>
-      <div ref={parentRef} className="List" style={{ width: 400, height: 400, overflowY: "auto" }}>
+      <div
+        ref={parentRef}
+        className="List"
+        style={{ width: 400, height: 400, overflowY: "auto" }}
+      >
         <div
           style={{
             width: virtualizer.getTotalSize(),
@@ -135,7 +144,9 @@ export function ColumnVirtualizerDynamic() {
               key={virtualColumn.key}
               data-index={virtualColumn.index}
               ref={virtualizer.measureElement}
-              className={virtualColumn.index % 2 ? "ListItemOdd" : "ListItemEven"}
+              className={
+                virtualColumn.index % 2 ? "ListItemOdd" : "ListItemEven"
+              }
               style={{
                 position: "absolute",
                 top: 0,
@@ -153,38 +164,38 @@ export function ColumnVirtualizerDynamic() {
         </div>
       </div>
     </>
-  );
+  )
 }
 
 interface Column {
-  key: string;
-  name: string;
-  width: number;
+  key: string
+  name: string
+  width: number
 }
 
 export function GridVirtualizerDynamic({
   columns,
   data,
 }: {
-  data: Array<Array<string>>;
-  columns: Array<Column>;
+  data: Array<Array<string>>
+  columns: Array<Column>
 }) {
-  const parentRef = React.useRef<HTMLDivElement | null>(null);
+  const parentRef = React.useRef<HTMLDivElement | null>(null)
 
-  const parentOffsetRef = React.useRef(0);
+  const parentOffsetRef = React.useRef(0)
 
   React.useLayoutEffect(() => {
-    parentOffsetRef.current = parentRef.current?.offsetTop ?? 0;
-  }, []);
+    parentOffsetRef.current = parentRef.current?.offsetTop ?? 0
+  }, [])
 
-  const getColumnWidth = (index: number) => columns[index].width;
+  const getColumnWidth = (index: number) => columns[index].width
 
   const virtualizer = useWindowVirtualizer({
     count: data.length,
     estimateSize: () => 350,
     overscan: 5,
     scrollMargin: parentOffsetRef.current,
-  });
+  })
 
   const columnVirtualizer = useVirtualizer({
     horizontal: true,
@@ -192,18 +203,22 @@ export function GridVirtualizerDynamic({
     getScrollElement: () => parentRef.current,
     estimateSize: getColumnWidth,
     overscan: 5,
-  });
-  const columnItems = columnVirtualizer.getVirtualItems();
+  })
+  const columnItems = columnVirtualizer.getVirtualItems()
   const [before, after] =
     columnItems.length > 0
       ? [
           columnItems[0].start,
-          columnVirtualizer.getTotalSize() - columnItems[columnItems.length - 1].end,
+          columnVirtualizer.getTotalSize() -
+            columnItems[columnItems.length - 1].end,
         ]
-      : [0, 0];
+      : [0, 0]
 
   return (
-    <div ref={parentRef} style={{ overflowY: "auto", border: "1px solid #c8c8c8" }}>
+    <div
+      ref={parentRef}
+      style={{ overflowY: "auto", border: "1px solid #c8c8c8" }}
+    >
       <div
         style={{
           height: virtualizer.getTotalSize(),
@@ -243,75 +258,75 @@ export function GridVirtualizerDynamic({
                       <div>{data[row.index][column.index]}</div>
                     )}
                   </div>
-                );
+                )
               })}
               <div style={{ width: `${after}px` }} />
             </div>
-          );
+          )
         })}
       </div>
     </div>
-  );
+  )
 }
 
 const generateColumns = (count: number) => {
   return new Array(count).fill(0).map((_, i) => {
-    const key: string = i.toString();
+    const key: string = i.toString()
     return {
       key,
       name: `Column ${i}`,
       width: randomNumber(75, 300),
-    };
-  });
-};
+    }
+  })
+}
 
 const generateData = (columns: Array<Column>, count = 300) => {
   return new Array(count).fill(0).map((_, rowIndex) =>
     columns.reduce<Array<string>>((acc, _curr, colIndex) => {
       // simulate dynamic size cells
-      const val = faker.lorem.lines(((rowIndex + colIndex) % 10) + 1);
+      const val = faker.lorem.lines(((rowIndex + colIndex) % 10) + 1)
 
-      acc.push(val);
+      acc.push(val)
 
-      return acc;
-    }, []),
-  );
-};
+      return acc
+    }, [])
+  )
+}
 
 export function RowVirtualizerExperimental() {
-  const parentRef = React.useRef<HTMLDivElement>(null);
-  const innerRef = React.useRef<HTMLDivElement>(null);
-  const rowRefsMap = React.useRef(new Map<number, HTMLDivElement>());
+  const parentRef = React.useRef<HTMLDivElement>(null)
+  const innerRef = React.useRef<HTMLDivElement>(null)
+  const rowRefsMap = React.useRef(new Map<number, HTMLDivElement>())
 
-  const [enabled, setEnabled] = React.useState(true);
+  const [enabled, setEnabled] = React.useState(true)
 
-  const count = sentences.length;
+  const count = sentences.length
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 45,
     enabled,
     onChange: (instance) => {
-      innerRef.current!.style.height = `${instance.getTotalSize()}px`;
+      innerRef.current!.style.height = `${instance.getTotalSize()}px`
       instance.getVirtualItems().forEach((virtualRow) => {
-        const rowRef = rowRefsMap.current.get(virtualRow.index);
-        if (!rowRef) return;
-        rowRef.style.transform = `translateY(${virtualRow.start}px)`;
-      });
+        const rowRef = rowRefsMap.current.get(virtualRow.index)
+        if (!rowRef) return
+        rowRef.style.transform = `translateY(${virtualRow.start}px)`
+      })
     },
-  });
+  })
 
-  const indexes = virtualizer.getVirtualIndexes();
+  const indexes = virtualizer.getVirtualIndexes()
 
   React.useEffect(() => {
-    virtualizer.measure();
-  }, []);
+    virtualizer.measure()
+  }, [])
 
   return (
     <div>
       <button
         onClick={() => {
-          virtualizer.scrollToIndex(0);
+          virtualizer.scrollToIndex(0)
         }}
       >
         scroll to the top
@@ -319,7 +334,7 @@ export function RowVirtualizerExperimental() {
       <span style={{ padding: "0 4px" }} />
       <button
         onClick={() => {
-          virtualizer.scrollToIndex(count / 2);
+          virtualizer.scrollToIndex(count / 2)
         }}
       >
         scroll to the middle
@@ -327,7 +342,7 @@ export function RowVirtualizerExperimental() {
       <span style={{ padding: "0 4px" }} />
       <button
         onClick={() => {
-          virtualizer.scrollToIndex(count - 1);
+          virtualizer.scrollToIndex(count - 1)
         }}
       >
         scroll to the end
@@ -335,7 +350,7 @@ export function RowVirtualizerExperimental() {
       <span style={{ padding: "0 4px" }} />
       <button
         onClick={() => {
-          setEnabled((prev) => !prev);
+          setEnabled((prev) => !prev)
         }}
       >
         turn {enabled ? "off" : "on"} virtualizer
@@ -364,8 +379,8 @@ export function RowVirtualizerExperimental() {
               data-index={index}
               ref={(el) => {
                 if (el) {
-                  virtualizer.measureElement(el);
-                  rowRefsMap.current.set(index, el);
+                  virtualizer.measureElement(el)
+                  rowRefsMap.current.set(index, el)
                 }
               }}
               className={index % 2 ? "ListItemOdd" : "ListItemEven"}
@@ -379,17 +394,18 @@ export function RowVirtualizerExperimental() {
         </div>
       </div>
     </div>
-  );
+  )
 }
 
 export function App() {
-  const pathname = location.pathname;
+  const pathname = location.pathname
   return (
     <div>
       <p>
-        These components are using <strong>dynamic</strong> sizes. This means that each element's
-        exact dimensions are unknown when rendered. An estimated dimension is used as the initial
-        measurement, then this measurement is readjusted on the fly as each element is rendered.
+        These components are using <strong>dynamic</strong> sizes. This means
+        that each element's exact dimensions are unknown when rendered. An
+        estimated dimension is used as the initial measurement, then this
+        measurement is readjusted on the fly as each element is rendered.
       </p>
       <nav>
         <ul>
@@ -410,38 +426,39 @@ export function App() {
       {(() => {
         switch (pathname) {
           case "/":
-            return <RowVirtualizerDynamic />;
+            return <RowVirtualizerDynamic />
           case "/columns":
-            return <ColumnVirtualizerDynamic />;
+            return <ColumnVirtualizerDynamic />
           case "/grid": {
-            const columns = generateColumns(30);
-            const data = generateData(columns);
-            return <GridVirtualizerDynamic columns={columns} data={data} />;
+            const columns = generateColumns(30)
+            const data = generateData(columns)
+            return <GridVirtualizerDynamic columns={columns} data={data} />
           }
           case "/experimental":
-            return <RowVirtualizerExperimental />;
+            return <RowVirtualizerExperimental />
           default:
-            return <div>Not found</div>;
+            return <div>Not found</div>
         }
       })()}
       <br />
       <br />
       {process.env.NODE_ENV === "development" ? (
         <p>
-          <strong>Notice:</strong> You are currently running React in development mode. Rendering
-          performance will be slightly degraded until this application is built for production.
+          <strong>Notice:</strong> You are currently running React in
+          development mode. Rendering performance will be slightly degraded
+          until this application is built for production.
         </p>
       ) : null}
     </div>
-  );
+  )
 }
 
-const container = document.getElementById("root")!;
-const root = createRoot(container);
-const { StrictMode } = React;
+const container = document.getElementById("root")!
+const root = createRoot(container)
+const { StrictMode } = React
 
 root.render(
   <StrictMode>
     <App />
-  </StrictMode>,
-);
+  </StrictMode>
+)

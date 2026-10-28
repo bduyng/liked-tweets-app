@@ -1,5 +1,9 @@
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowRight01Icon, MoreHorizontalCircle01Icon, PlusSignIcon } from "@hugeicons/core-free-icons"
+import {
+  ArrowRight01Icon,
+  MoreHorizontalCircle01Icon,
+  PlusSignIcon,
+} from "@hugeicons/core-free-icons"
 import {
   Collapsible,
   CollapsibleContent,
@@ -74,7 +78,10 @@ export function NavWorkspaces({
           ))}
           <SidebarMenuItem>
             <SidebarMenuButton className="text-sidebar-foreground/70">
-              <HugeiconsIcon icon={MoreHorizontalCircle01Icon} strokeWidth={2} />
+              <HugeiconsIcon
+                icon={MoreHorizontalCircle01Icon}
+                strokeWidth={2}
+              />
               <span>More</span>
             </SidebarMenuButton>
           </SidebarMenuItem>

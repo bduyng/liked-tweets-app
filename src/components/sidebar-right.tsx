@@ -1,10 +1,10 @@
-import * as React from "react";
+import * as React from "react"
 
-import { PlusSignIcon } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
-import { Calendars } from "@/components/calendars";
-import { DatePicker } from "@/components/date-picker";
-import { NavUser } from "@/components/nav-user";
+import { PlusSignIcon } from "@hugeicons/core-free-icons"
+import { HugeiconsIcon } from "@hugeicons/react"
+import { Calendars } from "@/components/calendars"
+import { DatePicker } from "@/components/date-picker"
+import { NavUser } from "@/components/nav-user"
 import {
   Sidebar,
   SidebarContent,
@@ -14,7 +14,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarSeparator,
-} from "@/components/ui/sidebar";
+} from "@/components/ui/sidebar"
 
 // This is sample data.
 const data = {
@@ -38,11 +38,17 @@ const data = {
       items: ["Travel", "Reminders", "Deadlines"],
     },
   ],
-};
+}
 
-export function SidebarRight({ ...props }: React.ComponentProps<typeof Sidebar>) {
+export function SidebarRight({
+  ...props
+}: React.ComponentProps<typeof Sidebar>) {
   return (
-    <Sidebar collapsible="none" className="sticky top-0 hidden h-svh border-l lg:flex" {...props}>
+    <Sidebar
+      collapsible="none"
+      className="sticky top-0 hidden h-svh border-l lg:flex"
+      {...props}
+    >
       <SidebarHeader className="h-16 border-b border-sidebar-border">
         <NavUser user={data.user} />
       </SidebarHeader>
@@ -62,5 +68,5 @@ export function SidebarRight({ ...props }: React.ComponentProps<typeof Sidebar>)
         </SidebarMenu>
       </SidebarFooter>
     </Sidebar>
-  );
+  )
 }

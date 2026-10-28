@@ -31,7 +31,9 @@ async function main() {
       console.log(`  ok   ${label}`)
     } catch (error) {
       console.error(`  FAIL ${label}`)
-      console.error(`       ${error instanceof Error ? error.message : error}`)
+      console.error(
+        `       ${error instanceof Error ? error.message : String(error)}`
+      )
       process.exit(1)
     }
   }

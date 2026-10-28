@@ -57,7 +57,7 @@ export function SafeTweetImpl({
 
   const tweet = React.useMemo(
     () => (data ? normalizeTweetForEmbed(data) : undefined),
-    [data],
+    [data]
   )
 
   if (isLoading) return fallback

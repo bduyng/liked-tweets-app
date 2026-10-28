@@ -1,10 +1,10 @@
-import { createRootRoute } from "@tanstack/react-router";
-import { NuqsAdapter } from "nuqs/adapters/tanstack-router";
-import appCss from "../styles.css?url";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { createRootRoute } from "@tanstack/react-router"
+import { NuqsAdapter } from "nuqs/adapters/tanstack-router"
+import appCss from "../styles.css?url"
+import { TooltipProvider } from "@/components/ui/tooltip"
 
-import { RootDocument } from "@/components/root-document";
-import { NotFound } from "@/components/not-found";
+import { RootDocument } from "@/components/root-document"
+import { NotFound } from "@/components/not-found"
 
 export const Route = createRootRoute({
   head: () => ({
@@ -21,7 +21,8 @@ export const Route = createRootRoute({
       },
       {
         name: "description",
-        content: "A curated collection of liked tweets by bduyng, stored and searchable.",
+        content:
+          "A curated collection of liked tweets by bduyng, stored and searchable.",
       },
       {
         property: "og:title",
@@ -71,4 +72,4 @@ export const Route = createRootRoute({
     </NuqsAdapter>
   ),
   notFoundComponent: NotFound,
-});
+})

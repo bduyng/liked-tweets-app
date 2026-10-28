@@ -42,11 +42,10 @@ export function getXSessionHeaders(): HeadersInit {
     "accept-language": getOptionalEnv("X_ACCEPT_LANGUAGE", "en-US,en;q=0.9"),
     authorization,
     "content-type": getOptionalEnv("X_CONTENT_TYPE", "application/json"),
-    "user-agent":
-      getOptionalEnv(
-        "X_USER_AGENT",
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
-      ),
+    "user-agent": getOptionalEnv(
+      "X_USER_AGENT",
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
+    ),
     "x-csrf-token": ct0,
     cookie: `guest_id=${guestId}; kdt=${kdt}; auth_token=${authToken}; ct0=${ct0}; twid=${twid}; lang=${lang};`,
     Referer: getOptionalEnv("X_REFERER", "https://x.com/bduyng/likes"),

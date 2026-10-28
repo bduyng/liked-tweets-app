@@ -15,3 +15,4 @@ todos.json
 raw
 .vercel
 scripts/fetch.ts
+.vitest/
