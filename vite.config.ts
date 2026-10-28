@@ -5,13 +5,14 @@ import viteReact from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
 import { nitro } from "nitro/vite"
 
-const config = defineConfig({
+const config = defineConfig(({ command }) => ({
   lint: {
     ignorePatterns: [".vercel/**", ".tanstack/**", ".examples/**", "raw/**"],
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },
     options: { typeAware: true, typeCheck: true },
   },
+  // `bun fmt` reads this block, so it stays the single formatter config.
   fmt: {
     endOfLine: "lf",
     semi: false,
@@ -33,19 +34,25 @@ const config = defineConfig({
       "src/db/tweet-ids.json",
     ],
   },
+  // `bun fmt --check` owns the format step; `vp check` covers lint + types.
+  check: { fmt: false },
   // Vite resolves tsconfig `paths` natively, replacing vite-tsconfig-paths.
   resolve: {
     tsconfigPaths: true,
   },
+  // react-tweet ships CSS modules that Node's ESM loader cannot import.
+  ssr: {
+    noExternal: ["react-tweet"],
+  },
   plugins: lazyPlugins(() => [
     devtools(),
-    nitro({
-      preset: "vercel",
-    }),
+    // The vercel preset only applies to builds; dev uses the default Nitro
+    // server so it skips Vercel's env-runner and its OIDC warning.
+    nitro(command === "build" ? { preset: "vercel" } : {}),
     tailwindcss(),
     tanstackStart(),
     viteReact(),
   ]),
-})
+}))
 
 export default config
