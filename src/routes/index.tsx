@@ -12,6 +12,7 @@ import { TweetList  } from "@/components/tweet-list";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { useSearchHistory } from "@/hooks/use-search-history";
 import { fetchSavedTweetIds, refreshTweets } from "@/lib/tweets.functions";
 
 // data
@@ -59,6 +60,39 @@ function RouteComponent() {
       clearOnDefault: true,
     }),
   );
+
+  const {
+    pinned,
+    recent,
+    saveSearch,
+    togglePin,
+    removeSearch,
+    clearRecent,
+  } = useSearchHistory();
+
+  // Picking a saved search both navigates and bumps its recency, so the
+  // history stays ordered by what was actually used, not just typed.
+  const handleSelectQuery = React.useCallback(
+    (next: string) => {
+      void setQ(next);
+      void saveSearch(next);
+    },
+    [setQ, saveSearch],
+  );
+
+  // Typing is the search action here (results update live), so persist the
+  // settled term instead of requiring Enter. The timeout also keeps prefix
+  // steps out of the history while the reader is still typing.
+  React.useEffect(() => {
+    const query = q.trim();
+    if (query.length < 2) return;
+
+    const timeout = setTimeout(() => {
+      void saveSearch(query);
+    }, 1500);
+
+    return () => clearTimeout(timeout);
+  }, [q, saveSearch]);
 
   const [newTweetIds, setNewTweetIds] = React.useState<Array<string>>([]);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
@@ -129,9 +163,14 @@ function RouteComponent() {
 
   return (
     <SidebarProvider>
-      <SidebarLeft />
+      <SidebarLeft
+        bookmarks={pinned}
+        onSelectQuery={handleSelectQuery}
+        onTogglePin={togglePin}
+        onDeleteSearch={removeSearch}
+      />
       <SidebarInset className="flex h-screen flex-col">
-        <header className="sticky top-0 z-10 flex h-16 shrink-0 items-center gap-2 border-b bg-background px-4">
+        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-2 border-b bg-background px-4">
           <div className="flex flex-1 items-center gap-2">
             <div className="@min-[1024px]:absolute flex items-center gap-2">
               <SidebarTrigger />
@@ -140,7 +179,17 @@ function RouteComponent() {
 
             {/* Mobile Search Input - Standard flex flow */}
             <div className="flex-1 max-w-xl md:mx-auto">
-              <SearchInput value={q} onChange={setQ} resultCount={savedTweetIds.length} />
+              <SearchInput
+                value={q}
+                onChange={setQ}
+                resultCount={savedTweetIds.length}
+                pinned={pinned}
+                recent={recent}
+                onSaveSearch={saveSearch}
+                onTogglePin={togglePin}
+                onDeleteSearch={removeSearch}
+                onClearHistory={clearRecent}
+              />
             </div>
           </div>
 
@@ -165,7 +214,7 @@ function RouteComponent() {
             onScrollOffsetChange={handleScrollOffsetChange}
           />
           {newTweetIds.length > 0 && (
-            <div className="absolute top-4 left-1/2 z-[9999] -translate-x-1/2">
+            <div className="absolute top-4 left-1/2 z-20 -translate-x-1/2">
               <Button
                 onClick={handleRefreshClick}
                 className="h-8 rounded-full bg-blue-500 px-4 py-0 text-xs font-bold text-white shadow-lg hover:bg-blue-600"

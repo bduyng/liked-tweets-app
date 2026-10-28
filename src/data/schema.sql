@@ -109,3 +109,30 @@ CREATE INDEX IF NOT EXISTS idx_tweets_embedding
 -- Author + tag filter, which is the common "one person's posts about X" query.
 CREATE INDEX IF NOT EXISTS idx_tweets_author_tags
   ON tweets (screen_name, created_at DESC);
+
+-- ---------------------------------------------------------------------------
+-- Search history and bookmarks.
+--
+-- One row per distinct search term. `normalized_query` dedupes case- and
+-- whitespace-insensitively, so re-searching "React" bumps the existing row
+-- instead of adding a near-duplicate. `pinned` promotes an entry to a
+-- bookmark surfaced in the sidebar; unpinned rows are the recent history.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS search_history (
+  id               BIGSERIAL PRIMARY KEY,
+  query            TEXT NOT NULL,
+  normalized_query TEXT NOT NULL UNIQUE,
+  pinned           BOOLEAN NOT NULL DEFAULT FALSE,
+  pinned_at        TIMESTAMPTZ,
+  search_count     INTEGER NOT NULL DEFAULT 1,
+  last_searched_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Recent history read path.
+CREATE INDEX IF NOT EXISTS idx_search_history_last_searched_at
+  ON search_history (last_searched_at DESC);
+
+-- Bookmark read path; partial because only pinned rows are ever read this way.
+CREATE INDEX IF NOT EXISTS idx_search_history_pinned
+  ON search_history (pinned_at DESC)
+  WHERE pinned;

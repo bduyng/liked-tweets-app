@@ -4,7 +4,8 @@ import * as React from "react"
 
 import { HugeiconsIcon } from "@hugeicons/react"
 import { AudioWave01Icon, CalendarIcon, CommandIcon, CubeIcon, Delete02Icon, HomeIcon, InboxIcon, MessageQuestionIcon, SearchIcon, Settings05Icon, SparklesIcon } from "@hugeicons/core-free-icons"
-import { NavFavorites } from "@/components/nav-favorites"
+import type { SearchHistoryEntry } from "@/lib/search-history"
+import { NavBookmarks } from "@/components/nav-bookmarks"
 import { NavMain } from "@/components/nav-main"
 import { NavSecondary } from "@/components/nav-secondary"
 import { NavWorkspaces } from "@/components/nav-workspaces"
@@ -108,58 +109,6 @@ const data = {
       icon: (
         <HugeiconsIcon icon={MessageQuestionIcon} strokeWidth={2} />
       ),
-    },
-  ],
-  favorites: [
-    {
-      name: "Project Management & Task Tracking",
-      url: "#",
-      emoji: "📊",
-    },
-    {
-      name: "Family Recipe Collection & Meal Planning",
-      url: "#",
-      emoji: "🍳",
-    },
-    {
-      name: "Fitness Tracker & Workout Routines",
-      url: "#",
-      emoji: "💪",
-    },
-    {
-      name: "Book Notes & Reading List",
-      url: "#",
-      emoji: "📚",
-    },
-    {
-      name: "Sustainable Gardening Tips & Plant Care",
-      url: "#",
-      emoji: "🌱",
-    },
-    {
-      name: "Language Learning Progress & Resources",
-      url: "#",
-      emoji: "🗣️",
-    },
-    {
-      name: "Home Renovation Ideas & Budget Tracker",
-      url: "#",
-      emoji: "🏠",
-    },
-    {
-      name: "Personal Finance & Investment Portfolio",
-      url: "#",
-      emoji: "💰",
-    },
-    {
-      name: "Movie & TV Show Watchlist with Reviews",
-      url: "#",
-      emoji: "🎬",
-    },
-    {
-      name: "Daily Habit Tracker & Goal Setting",
-      url: "#",
-      emoji: "✅",
     },
   ],
   workspaces: [
@@ -272,8 +221,17 @@ const data = {
 }
 
 export function SidebarLeft({
+  bookmarks,
+  onSelectQuery,
+  onTogglePin,
+  onDeleteSearch,
   ...props
-}: React.ComponentProps<typeof Sidebar>) {
+}: React.ComponentProps<typeof Sidebar> & {
+  bookmarks: Array<SearchHistoryEntry>
+  onSelectQuery: (query: string) => void
+  onTogglePin: (query: string) => void
+  onDeleteSearch: (query: string) => void
+}) {
   return (
     <Sidebar className="border-r-0" {...props}>
       <SidebarHeader>
@@ -281,7 +239,12 @@ export function SidebarLeft({
         <NavMain items={data.navMain} />
       </SidebarHeader>
       <SidebarContent>
-        <NavFavorites favorites={data.favorites} />
+        <NavBookmarks
+          bookmarks={bookmarks}
+          onSelect={onSelectQuery}
+          onUnpin={onTogglePin}
+          onDelete={onDeleteSearch}
+        />
         <NavWorkspaces workspaces={data.workspaces} />
         <NavSecondary items={data.navSecondary} className="mt-auto" />
       </SidebarContent>
