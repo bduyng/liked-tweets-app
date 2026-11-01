@@ -40,10 +40,10 @@ const config = defineConfig(({ command }) => ({
   resolve: {
     tsconfigPaths: true,
   },
-  // react-tweet ships CSS modules that Node's ESM loader cannot import.
-  ssr: {
-    noExternal: ["react-tweet"],
-  },
+  // react-tweet ships CSS modules that Node's ESM loader cannot import. Dev
+  // only: in a build this leaves a runtime `require("react")` from its CJS deps
+  // that Nitro cannot trace, so the deployed function fails to find React.
+  ssr: command === "serve" ? { noExternal: ["react-tweet"] } : {},
   plugins: lazyPlugins(() => [
     devtools(),
     // The vercel preset only applies to builds; dev uses the default Nitro
