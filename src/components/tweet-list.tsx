@@ -1,7 +1,7 @@
 "use client"
 
-import { useVirtualizer } from "@tanstack/react-virtual"
-import type { VirtualItem } from "@tanstack/react-virtual"
+import { LegendList } from "@legendapp/list/react"
+import type { LegendListRef } from "@legendapp/list/react"
 import * as React from "react"
 import { SafeTweet } from "@/components/safe-tweet"
 
@@ -22,11 +22,19 @@ export interface TweetListHandle {
   scrollToOffset: (offset: number, behavior?: ScrollBehavior) => void
 }
 
-const LOADER_KEY = "loader-row"
-const DEFAULT_ESTIMATE = 320
+// Real tweets in this feed measure 400-950px; the skeleton reserves 420px.
+const ESTIMATED_ITEM_SIZE = 480
 
-function isLoaderIndex(index: number, tweetCount: number) {
-  return index >= tweetCount
+const keyExtractor = (tweetId: string) => tweetId
+
+function renderTweet({ item: tweetId }: { item: string }) {
+  return (
+    <div className="mx-auto max-w-xl px-4">
+      <div className="w-full [&_.react-tweet-theme]:!my-2">
+        <SafeTweet id={tweetId} fallback={<TweetSkeleton />} />
+      </div>
+    </div>
+  )
 }
 
 export const TweetList = React.forwardRef<TweetListHandle, TweetListProps>(
@@ -41,176 +49,63 @@ export const TweetList = React.forwardRef<TweetListHandle, TweetListProps>(
     },
     ref
   ) {
-    const parentRef = React.useRef<HTMLDivElement>(null)
-    const tweetCount = tweetIds.length
-    const showLoaderRow = hasMore === true
-    const count = tweetCount + (showLoaderRow ? 1 : 0)
+    const listRef = React.useRef<LegendListRef>(null)
 
-    // Real measured heights, keyed by tweet id, shared for the life of the
-    // component. A row that scrolls back into view is re-created from the
-    // skeleton, but it is *reserved* its real height immediately — so it never
-    // re-measures as a placeholder and collapses the rows beneath it.
-    const measuredHeightsRef = React.useRef(new Map<string, number>())
+    // Rows are keyed by tweet id, so prepending newer tweets keeps every
+    // mounted row. Legend List measures rows itself and, with
+    // `maintainVisibleContentPosition`, absorbs size changes of rows above
+    // the viewport so the feed does not lurch while tweets finish loading.
+    const handleEndReached = React.useCallback(() => {
+      if (hasMore && !isLoadingMore) onLoadMore?.()
+    }, [hasMore, isLoadingMore, onLoadMore])
 
-    const getItemKey = React.useCallback(
-      (index: number) =>
-        isLoaderIndex(index, tweetCount) ? LOADER_KEY : tweetIds[index],
-      [tweetCount, tweetIds]
-    )
-
-    const estimateSize = React.useCallback(
-      (index: number) => {
-        const key = getItemKey(index)
-        return measuredHeightsRef.current.get(key) ?? DEFAULT_ESTIMATE
+    const handleScroll = React.useCallback(
+      (event: { nativeEvent: { contentOffset: { y: number } } }) => {
+        onScrollOffsetChange?.(event.nativeEvent.contentOffset.y)
       },
-      [getItemKey]
+      [onScrollOffsetChange]
     )
-
-    // Keyed by tweet id, not index. When newer tweets are prepended the
-    // indexes shift, and index keys would make React remount every row —
-    // throwing away measurements and causing the scroll position to lurch.
-    const virtualizer = useVirtualizer({
-      count,
-      getScrollElement: () => parentRef.current,
-      estimateSize,
-      overscan: 6,
-      getItemKey,
-      initialOffset: initialOffset ?? 0,
-    })
-
-    // `shouldAdjustScrollPositionOnItemSizeChange` is an instance property,
-    // not a constructor option.
-    //
-    // The built-in predicate skips compensation while scrolling backward
-    // ("items jump while scrolling up"), which is exactly the symptom here:
-    // a row above the fold finishes loading and grows, every row below it
-    // slides, and the reader sees the feed lurch under their finger.
-    //
-    // The compensation is applied during the gesture too. Only rows entirely
-    // above the viewport qualify — those grow away from the reader, so their
-    // height change must be absorbed by the offset or the content they are
-    // reading visibly shifts.
-    React.useLayoutEffect(() => {
-      virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (
-        item: VirtualItem,
-        delta: number
-      ) => {
-        if (delta === 0) return false
-        const scrollEl = parentRef.current
-        if (!scrollEl) return false
-        return item.start + item.size <= scrollEl.scrollTop
-      }
-    }, [virtualizer])
-
-    const virtualItems = virtualizer.getVirtualItems()
-    const lastIndex = virtualItems[virtualItems.length - 1]?.index ?? -1
-
-    // Persist each row's real height so a later remount reserves the right
-    // space up front instead of collapsing to the skeleton's height. Written
-    // to a ref with no re-render: `estimateSize` reads it lazily, and letting
-    // this trigger a render would loop with the measurement pass.
-    React.useEffect(() => {
-      const cache = virtualizer.itemSizeCache
-      cache.forEach((size, key) => {
-        if (typeof key === "string" && key !== LOADER_KEY) {
-          measuredHeightsRef.current.set(key, size)
-        }
-      })
-    }, [virtualizer, virtualItems])
-
-    // Restore the saved offset once the scroll element exists. Reading it
-    // during render is too early — the ref is still null on first paint.
-    const didRestoreRef = React.useRef(false)
-    React.useEffect(() => {
-      if (didRestoreRef.current) return
-      const el = parentRef.current
-      if (!el || initialOffset == null) return
-      didRestoreRef.current = true
-      if (initialOffset > 0) {
-        virtualizer.scrollToOffset(initialOffset, { behavior: "instant" })
-        onScrollOffsetChange?.(initialOffset)
-      }
-    }, [initialOffset, virtualizer, onScrollOffsetChange])
-
-    React.useEffect(() => {
-      const el = parentRef.current
-      if (!el || !onScrollOffsetChange) return
-      const handleScroll = () => onScrollOffsetChange(el.scrollTop)
-      el.addEventListener("scroll", handleScroll, { passive: true })
-      return () => el.removeEventListener("scroll", handleScroll)
-    }, [onScrollOffsetChange])
-
-    // Depend on the resolved index, not the `virtualItems` array identity,
-    // so a re-render triggered by measurement cannot re-fire the fetch.
-    React.useEffect(() => {
-      if (lastIndex < 0) return
-      if (
-        lastIndex >= tweetCount - 1 &&
-        hasMore &&
-        !isLoadingMore &&
-        onLoadMore
-      ) {
-        onLoadMore()
-      }
-    }, [lastIndex, tweetCount, hasMore, isLoadingMore, onLoadMore])
 
     React.useImperativeHandle(
       ref,
       () => ({
         scrollToTop: () => {
-          parentRef.current?.scrollTo({ top: 0, behavior: "instant" })
+          void listRef.current?.scrollToOffset({ offset: 0, animated: false })
         },
-        getScrollOffset: () => parentRef.current?.scrollTop ?? 0,
+        getScrollOffset: () => listRef.current?.getState().scroll ?? 0,
         scrollToOffset: (offset, behavior = "instant") => {
-          parentRef.current?.scrollTo({ top: offset, behavior })
+          void listRef.current?.scrollToOffset({
+            offset,
+            animated: behavior === "smooth",
+          })
         },
       }),
       []
     )
 
     return (
-      <div
-        ref={parentRef}
-        className="h-full w-full overflow-y-auto overscroll-contain py-2"
-      >
-        <div
-          style={{
-            height: `${virtualizer.getTotalSize()}px`,
-            width: "100%",
-            position: "relative",
-          }}
-        >
-          {virtualItems.map((virtualItem) => {
-            const isLoaderRow = isLoaderIndex(virtualItem.index, tweetCount)
-            const tweetId = tweetIds[virtualItem.index]
-
-            return (
-              <div
-                key={virtualItem.key}
-                data-index={virtualItem.index}
-                ref={virtualizer.measureElement}
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: "100%",
-                  transform: `translateY(${virtualItem.start}px)`,
-                }}
-              >
-                <div className="mx-auto max-w-xl px-4">
-                  {isLoaderRow ? (
-                    <TweetSkeleton isLoading />
-                  ) : (
-                    <div className="w-full [&_.react-tweet-theme]:!my-2">
-                      <SafeTweet id={tweetId} fallback={<TweetSkeleton />} />
-                    </div>
-                  )}
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      </div>
+      <LegendList
+        ref={listRef}
+        data={tweetIds}
+        renderItem={renderTweet}
+        keyExtractor={keyExtractor}
+        estimatedItemSize={ESTIMATED_ITEM_SIZE}
+        drawDistance={1500}
+        initialScrollOffset={initialOffset ?? 0}
+        maintainVisibleContentPosition
+        onEndReached={handleEndReached}
+        onEndReachedThreshold={1}
+        onScroll={handleScroll}
+        ListFooterComponent={
+          hasMore ? (
+            <div className="mx-auto max-w-xl px-4">
+              <TweetSkeleton isLoading />
+            </div>
+          ) : null
+        }
+        className="h-full w-full overscroll-contain"
+        contentContainerClassName="py-2"
+      />
     )
   }
 )
