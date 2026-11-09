@@ -1,242 +1,321 @@
-"use client"
-
 import * as React from "react"
 
+import { format } from "date-fns"
 import { HugeiconsIcon } from "@hugeicons/react"
-import {
-  AudioWave01Icon,
-  CalendarIcon,
-  CommandIcon,
-  CubeIcon,
-  Delete02Icon,
-  HomeIcon,
-  InboxIcon,
-  MessageQuestionIcon,
-  SearchIcon,
-  Settings05Icon,
-  SparklesIcon,
-} from "@hugeicons/core-free-icons"
-import type { SearchHistoryEntry } from "@/lib/search-history"
-import { NavBookmarks } from "@/components/nav-bookmarks"
-import { NavMain } from "@/components/nav-main"
-import { NavSecondary } from "@/components/nav-secondary"
-import { NavWorkspaces } from "@/components/nav-workspaces"
-import { TeamSwitcher } from "@/components/team-switcher"
+import { DatabaseIcon } from "@hugeicons/core-free-icons"
+import type { DatabaseStats } from "@/lib/tweets.server"
+import type { SinceWindow } from "@/lib/feed-filters"
+import { parseSearchQuery, toggleSearchToken } from "@/lib/parse-search"
+import { fetchDatabaseStats } from "@/lib/tweets.functions"
+import { cn } from "@/lib/utils"
 import {
   Sidebar,
   SidebarContent,
+  SidebarGroup,
+  SidebarGroupAction,
+  SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarHeader,
+  SidebarMenu,
+  SidebarMenuBadge,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarMenuSkeleton,
   SidebarRail,
+  useSidebar,
 } from "@/components/ui/sidebar"
 
-// This is sample data.
-const data = {
-  teams: [
-    {
-      name: "Acme Inc",
-      logo: <HugeiconsIcon icon={CommandIcon} strokeWidth={2} />,
-      plan: "Enterprise",
-    },
-    {
-      name: "Acme Corp.",
-      logo: <HugeiconsIcon icon={AudioWave01Icon} strokeWidth={2} />,
-      plan: "Startup",
-    },
-    {
-      name: "Evil Corp.",
-      logo: <HugeiconsIcon icon={CommandIcon} strokeWidth={2} />,
-      plan: "Free",
-    },
-  ],
-  navMain: [
-    {
-      title: "Search",
-      url: "#",
-      icon: <HugeiconsIcon icon={SearchIcon} strokeWidth={2} />,
-    },
-    {
-      title: "Ask AI",
-      url: "#",
-      icon: <HugeiconsIcon icon={SparklesIcon} strokeWidth={2} />,
-    },
-    {
-      title: "Home",
-      url: "#",
-      icon: <HugeiconsIcon icon={HomeIcon} strokeWidth={2} />,
-      isActive: true,
-    },
-    {
-      title: "Inbox",
-      url: "#",
-      icon: <HugeiconsIcon icon={InboxIcon} strokeWidth={2} />,
-      badge: "10",
-    },
-  ],
-  navSecondary: [
-    {
-      title: "Calendar",
-      url: "#",
-      icon: <HugeiconsIcon icon={CalendarIcon} strokeWidth={2} />,
-    },
-    {
-      title: "Settings",
-      url: "#",
-      icon: <HugeiconsIcon icon={Settings05Icon} strokeWidth={2} />,
-    },
-    {
-      title: "Templates",
-      url: "#",
-      icon: <HugeiconsIcon icon={CubeIcon} strokeWidth={2} />,
-    },
-    {
-      title: "Trash",
-      url: "#",
-      icon: <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />,
-    },
-    {
-      title: "Help",
-      url: "#",
-      icon: <HugeiconsIcon icon={MessageQuestionIcon} strokeWidth={2} />,
-    },
-  ],
-  workspaces: [
-    {
-      name: "Personal Life Management",
-      emoji: "🏠",
-      pages: [
-        {
-          name: "Daily Journal & Reflection",
-          url: "#",
-          emoji: "📔",
-        },
-        {
-          name: "Health & Wellness Tracker",
-          url: "#",
-          emoji: "🍏",
-        },
-        {
-          name: "Personal Growth & Learning Goals",
-          url: "#",
-          emoji: "🌟",
-        },
-      ],
-    },
-    {
-      name: "Professional Development",
-      emoji: "💼",
-      pages: [
-        {
-          name: "Career Objectives & Milestones",
-          url: "#",
-          emoji: "🎯",
-        },
-        {
-          name: "Skill Acquisition & Training Log",
-          url: "#",
-          emoji: "🧠",
-        },
-        {
-          name: "Networking Contacts & Events",
-          url: "#",
-          emoji: "🤝",
-        },
-      ],
-    },
-    {
-      name: "Creative Projects",
-      emoji: "🎨",
-      pages: [
-        {
-          name: "Writing Ideas & Story Outlines",
-          url: "#",
-          emoji: "✍️",
-        },
-        {
-          name: "Art & Design Portfolio",
-          url: "#",
-          emoji: "🖼️",
-        },
-        {
-          name: "Music Composition & Practice Log",
-          url: "#",
-          emoji: "🎵",
-        },
-      ],
-    },
-    {
-      name: "Home Management",
-      emoji: "🏡",
-      pages: [
-        {
-          name: "Household Budget & Expense Tracking",
-          url: "#",
-          emoji: "💰",
-        },
-        {
-          name: "Home Maintenance Schedule & Tasks",
-          url: "#",
-          emoji: "🔧",
-        },
-        {
-          name: "Family Calendar & Event Planning",
-          url: "#",
-          emoji: "📅",
-        },
-      ],
-    },
-    {
-      name: "Travel & Adventure",
-      emoji: "🧳",
-      pages: [
-        {
-          name: "Trip Planning & Itineraries",
-          url: "#",
-          emoji: "🗺️",
-        },
-        {
-          name: "Travel Bucket List & Inspiration",
-          url: "#",
-          emoji: "🌎",
-        },
-        {
-          name: "Travel Journal & Photo Gallery",
-          url: "#",
-          emoji: "📸",
-        },
-      ],
-    },
-  ],
+export type FeedFilters = {
+  sort: "liked" | "recent"
+  media: boolean
+  since?: SinceWindow
 }
 
+const SORT_OPTIONS = [
+  { value: "liked", label: "Liked order" },
+  { value: "recent", label: "Newest posts" },
+] as const
+
+const SINCE_OPTIONS = [
+  { value: undefined, label: "Any time" },
+  { value: "7d", label: "7 days" },
+  { value: "30d", label: "30 days" },
+  { value: "365d", label: "1 year" },
+] as const
+
+const numberFormat = new Intl.NumberFormat("en-US")
+
+function useDatabaseStats() {
+  const [stats, setStats] = React.useState<DatabaseStats | null>(null)
+
+  React.useEffect(() => {
+    let cancelled = false
+    fetchDatabaseStats()
+      .then((next) => {
+        if (!cancelled) setStats(next)
+      })
+      .catch((error) => {
+        console.error("Failed to load database stats:", error)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  return stats
+}
+
+/**
+ * Collection-wide panel: what is in the database and how to slice it. Nothing
+ * here is personal — saved searches and bookmarks live in the right panel.
+ */
 export function SidebarLeft({
-  bookmarks,
-  onSelectQuery,
-  onTogglePin,
-  onDeleteSearch,
+  query,
+  onQueryChange,
+  filters,
+  onFiltersChange,
   ...props
 }: React.ComponentProps<typeof Sidebar> & {
-  bookmarks: Array<SearchHistoryEntry>
-  onSelectQuery: (query: string) => void
-  onTogglePin: (query: string) => void
-  onDeleteSearch: (query: string) => void
+  query: string
+  onQueryChange: (query: string) => void
+  filters: FeedFilters
+  onFiltersChange: (next: Partial<FeedFilters>) => void
 }) {
+  const stats = useDatabaseStats()
+  const { isMobile, setOpenMobile } = useSidebar()
+  const parsed = React.useMemo(() => parseSearchQuery(query), [query])
+
+  const toggleToken = (kind: "tag" | "author", value: string) => {
+    onQueryChange(toggleSearchToken(query, kind, value))
+    if (isMobile) setOpenMobile(false)
+  }
+
+  const filtersActive =
+    filters.sort !== "liked" || filters.media || filters.since !== undefined
+
   return (
     <Sidebar className="border-r-0" {...props}>
-      <SidebarHeader>
-        <TeamSwitcher teams={data.teams} />
-        <NavMain items={data.navMain} />
+      <SidebarHeader className="gap-3">
+        <div className="flex items-center gap-2 px-2 pt-1">
+          <div className="flex size-7 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
+            <HugeiconsIcon
+              icon={DatabaseIcon}
+              strokeWidth={2}
+              className="size-4"
+            />
+          </div>
+          <div className="min-w-0 leading-tight">
+            <p className="truncate text-sm font-semibold">Liked tweets</p>
+            <p className="truncate text-xs text-sidebar-foreground/60">
+              {stats?.firstPostedAt && stats.lastPostedAt
+                ? `${format(new Date(stats.firstPostedAt), "MMM yyyy")} – ${format(new Date(stats.lastPostedAt), "MMM yyyy")}`
+                : "Collection overview"}
+            </p>
+          </div>
+        </div>
+        <dl className="grid grid-cols-2 gap-1.5 px-1">
+          <StatTile label="Posts" value={stats?.total} />
+          <StatTile label="Authors" value={stats?.authors} />
+          <StatTile label="Tags" value={stats?.tags} />
+          <StatTile label="With media" value={stats?.withMedia} />
+        </dl>
       </SidebarHeader>
       <SidebarContent>
-        <NavBookmarks
-          bookmarks={bookmarks}
-          onSelect={onSelectQuery}
-          onUnpin={onTogglePin}
-          onDelete={onDeleteSearch}
+        <SidebarGroup>
+          <SidebarGroupLabel>Filters</SidebarGroupLabel>
+          {filtersActive && (
+            <SidebarGroupAction
+              title="Reset filters"
+              className="top-3.5 aspect-auto h-5 w-auto px-1.5 text-xs text-sidebar-foreground/70"
+              onClick={() =>
+                onFiltersChange({
+                  sort: "liked",
+                  media: false,
+                  since: undefined,
+                })
+              }
+            >
+              Reset
+            </SidebarGroupAction>
+          )}
+          <SidebarGroupContent className="flex flex-col gap-3 px-2 pt-1">
+            <FilterRow label="Sort">
+              {SORT_OPTIONS.map((option) => (
+                <Chip
+                  key={option.value}
+                  active={filters.sort === option.value}
+                  onClick={() => onFiltersChange({ sort: option.value })}
+                >
+                  {option.label}
+                </Chip>
+              ))}
+            </FilterRow>
+            <FilterRow label="Posted">
+              {SINCE_OPTIONS.map((option) => (
+                <Chip
+                  key={option.label}
+                  active={filters.since === option.value}
+                  onClick={() => onFiltersChange({ since: option.value })}
+                >
+                  {option.label}
+                </Chip>
+              ))}
+            </FilterRow>
+            <FilterRow label="Content">
+              <Chip
+                active={filters.media}
+                onClick={() => onFiltersChange({ media: !filters.media })}
+              >
+                Has media
+              </Chip>
+            </FilterRow>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <RankedGroup
+          label="Top tags"
+          loading={!stats}
+          items={(stats?.topTags ?? []).map((item) => ({
+            key: item.tag,
+            label: `#${item.tag}`,
+            count: item.count,
+            active: parsed.tags.includes(item.tag.toLowerCase()),
+            onSelect: () => toggleToken("tag", item.tag),
+          }))}
         />
-        <NavWorkspaces workspaces={data.workspaces} />
-        <NavSecondary items={data.navSecondary} className="mt-auto" />
+        <RankedGroup
+          label="Top authors"
+          loading={!stats}
+          items={(stats?.topAuthors ?? []).map((item) => ({
+            key: item.screenName,
+            label: item.authorName ?? `@${item.screenName}`,
+            sublabel: `@${item.screenName}`,
+            count: item.count,
+            active: parsed.authors.includes(item.screenName.toLowerCase()),
+            onSelect: () => toggleToken("author", item.screenName),
+          }))}
+        />
       </SidebarContent>
       <SidebarRail />
     </Sidebar>
+  )
+}
+
+function StatTile({ label, value }: { label: string; value?: number }) {
+  return (
+    <div className="rounded-lg bg-sidebar-accent/60 px-2.5 py-2">
+      <dt className="text-[0.7rem] text-sidebar-foreground/60">{label}</dt>
+      <dd className="text-sm font-semibold tabular-nums">
+        {value === undefined ? (
+          <span className="my-0.5 block h-4 w-12 animate-pulse rounded bg-sidebar-foreground/10" />
+        ) : (
+          numberFormat.format(value)
+        )}
+      </dd>
+    </div>
+  )
+}
+
+function FilterRow({
+  label,
+  children,
+}: {
+  label: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[0.7rem] text-sidebar-foreground/60">{label}</span>
+      <div className="flex flex-wrap gap-1">{children}</div>
+    </div>
+  )
+}
+
+function Chip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean
+  onClick: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        "rounded-full border px-2.5 py-1 text-xs transition-colors",
+        active
+          ? "border-transparent bg-sidebar-primary text-sidebar-primary-foreground"
+          : "border-sidebar-border text-sidebar-foreground/80 hover:bg-sidebar-accent"
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
+type RankedItem = {
+  key: string
+  label: string
+  sublabel?: string
+  count: number
+  active: boolean
+  onSelect: () => void
+}
+
+function RankedGroup({
+  label,
+  items,
+  loading,
+}: {
+  label: string
+  items: Array<RankedItem>
+  loading: boolean
+}) {
+  const max = Math.max(1, ...items.map((item) => item.count))
+
+  return (
+    <SidebarGroup>
+      <SidebarGroupLabel>{label}</SidebarGroupLabel>
+      <SidebarMenu>
+        {loading &&
+          Array.from({ length: 5 }, (_, index) => (
+            <SidebarMenuItem key={index}>
+              <SidebarMenuSkeleton />
+            </SidebarMenuItem>
+          ))}
+        {items.map((item) => (
+          <SidebarMenuItem key={item.key}>
+            <SidebarMenuButton
+              isActive={item.active}
+              tooltip={item.sublabel ?? item.label}
+              onClick={item.onSelect}
+              className="relative"
+            >
+              {/* Share of the leader, so the list reads as a ranking. */}
+              <span
+                aria-hidden
+                className="absolute inset-y-1 left-1 rounded-md bg-sidebar-primary/10"
+                style={{ width: `calc(${(item.count / max) * 100}% - 0.5rem)` }}
+              />
+              <span className="relative min-w-0 truncate">
+                {item.label}
+                {item.sublabel && item.sublabel !== item.label && (
+                  <span className="ml-1 text-xs text-sidebar-foreground/50">
+                    {item.sublabel}
+                  </span>
+                )}
+              </span>
+            </SidebarMenuButton>
+            <SidebarMenuBadge className="tabular-nums">
+              {numberFormat.format(item.count)}
+            </SidebarMenuBadge>
+          </SidebarMenuItem>
+        ))}
+      </SidebarMenu>
+    </SidebarGroup>
   )
 }

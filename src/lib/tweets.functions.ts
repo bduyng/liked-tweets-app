@@ -1,5 +1,9 @@
 import { createServerFn } from "@tanstack/react-start"
-import { getSavedTweetsFromDb, updateTweets } from "./tweets.server"
+import {
+  getDatabaseStats,
+  getSavedTweetsFromDb,
+  updateTweets,
+} from "./tweets.server"
 
 export const refreshTweets = createServerFn({ method: "POST" }).handler(
   async () => {
@@ -17,4 +21,8 @@ export const fetchSavedTweetIds = createServerFn({ method: "GET" }).handler(
     }
     return getSavedTweetsFromDb((data ?? {}) as Record<string, unknown>)
   }
+)
+
+export const fetchDatabaseStats = createServerFn({ method: "GET" }).handler(
+  async () => getDatabaseStats()
 )

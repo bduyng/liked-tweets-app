@@ -6,6 +6,8 @@ import { get } from "es-toolkit/compat"
 import { getXSessionHeaders } from "./x-session"
 import { getSqlClient } from "@/data/db"
 import { parseSearchQuery } from "./parse-search"
+import { SINCE_WINDOWS } from "./feed-filters"
+import type { SinceWindow } from "./feed-filters"
 
 type LikeEntry = {
   entryId: string
@@ -341,6 +343,10 @@ export type TweetSearch = {
   tag?: string
   /** "recent" sorts by real publish time; "liked" keeps the capture order. */
   sort?: "recent" | "liked"
+  /** Only tweets with photos or video. */
+  media?: boolean
+  /** Only tweets posted within this window, e.g. "30d". */
+  since?: SinceWindow
   limit?: number
   /**
    * Embedding of the query, used as the semantic arm of a hybrid search.
@@ -362,6 +368,8 @@ type ResolvedSearch = {
   query: string
   tags: Array<string>
   authors: Array<string>
+  media: boolean
+  sinceDays: number
 }
 
 /**
@@ -382,6 +390,8 @@ function resolveSearch(options: SearchOptions): ResolvedSearch {
     authors: options.author
       ? [options.author.toLowerCase().replace(/^@/, "")]
       : parsed.authors,
+    media: options.media === true,
+    sinceDays: options.since ? SINCE_WINDOWS[options.since] : 0,
   }
 }
 
@@ -394,10 +404,16 @@ type Sql = ReturnType<typeof getSqlClient>
  * every row, but `= ANY('{}')` is true for none, so both arms are guarded by
  * an explicit count check rather than relying on array semantics.
  */
-function filterClause(sql: Sql, { tags, authors }: ResolvedSearch) {
+function filterClause(
+  sql: Sql,
+  { tags, authors, media, sinceDays }: ResolvedSearch
+) {
   return sql`
-    (${authors.length}::int = 0 OR screen_name = ANY(${authors}::text[]))
+    (${authors.length}::int = 0 OR lower(screen_name) = ANY(${authors}::text[]))
     AND (${tags.length}::int = 0 OR tags @> ${tags}::text[])
+    AND (NOT ${media}::boolean OR has_media IS TRUE)
+    AND (${sinceDays}::int = 0
+      OR posted_at >= now() - make_interval(days => ${sinceDays}::int))
   `
 }
 
@@ -489,4 +505,73 @@ export async function getSavedTweetsFromDb(search: string | TweetSearch = "") {
     LIMIT ${limit}
   `
   return rows.map((row) => row.id as string)
+}
+
+export type DatabaseStats = {
+  total: number
+  authors: number
+  tags: number
+  withMedia: number
+  firstPostedAt: string | null
+  lastPostedAt: string | null
+  topTags: Array<{ tag: string; count: number }>
+  topAuthors: Array<{
+    screenName: string
+    authorName: string | null
+    count: number
+  }>
+}
+
+/**
+ * Whole-database numbers for the overview panel. Independent of the current
+ * search on purpose: it describes the collection, not the result set.
+ */
+export async function getDatabaseStats(limit = 10): Promise<DatabaseStats> {
+  const sql = getSqlClient()
+  const [totals, topTags, topAuthors] = await Promise.all([
+    sql`
+      SELECT count(*)::int AS total,
+             count(DISTINCT screen_name)::int AS authors,
+             count(*) FILTER (WHERE has_media)::int AS with_media,
+             min(posted_at) AS first_posted_at,
+             max(posted_at) AS last_posted_at,
+             (SELECT count(DISTINCT tag)::int FROM tweets, unnest(tags) AS tag) AS tags
+      FROM tweets
+    `,
+    sql`
+      SELECT tag, count(*)::int AS count
+      FROM tweets, unnest(tags) AS tag
+      GROUP BY tag
+      ORDER BY count DESC, tag
+      LIMIT ${limit}
+    `,
+    sql`
+      SELECT screen_name, max(author_name) AS author_name, count(*)::int AS count
+      FROM tweets
+      WHERE screen_name IS NOT NULL
+      GROUP BY screen_name
+      ORDER BY count DESC, screen_name
+      LIMIT ${limit}
+    `,
+  ])
+  const row = totals[0] ?? {}
+  const iso = (value: unknown) =>
+    value == null ? null : new Date(value as string).toISOString()
+  return {
+    total: row.total ?? 0,
+    authors: row.authors ?? 0,
+    tags: row.tags ?? 0,
+    withMedia: row.with_media ?? 0,
+    firstPostedAt: iso(row.first_posted_at),
+    lastPostedAt: iso(row.last_posted_at),
+    topTags: topTags.map((r) => ({
+      tag: r.tag as string,
+      count: r.count as number,
+    })),
+    topAuthors: topAuthors.map((r) => ({
+      screenName: r.screen_name as string,
+      authorName: (r.author_name as string | null) ?? null,
+      count: r.count as number,
+    })),
+  }
 }

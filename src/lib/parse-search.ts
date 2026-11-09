@@ -50,3 +50,31 @@ export function parseSearchQuery(raw: string): ParsedSearch {
     authors: [...authors],
   }
 }
+
+/**
+ * Adds a `#tag` or `@author` token to a raw search string, or removes it when
+ * the search already filters on it. Matching is case-insensitive, like the
+ * filter itself, so `#GameDev` toggles off a typed `#gamedev`.
+ */
+export function toggleSearchToken(
+  raw: string,
+  kind: "tag" | "author",
+  value: string
+): string {
+  const name = value.toLowerCase().replace(/^[#@]/, "")
+  const parsed = parseSearchQuery(raw)
+  const active = kind === "tag" ? parsed.tags : parsed.authors
+
+  if (!active.includes(name)) {
+    const prefix = kind === "tag" ? "#" : "@"
+    return [raw.trim(), `${prefix}${name}`].filter(Boolean).join(" ")
+  }
+
+  const pattern = kind === "tag" ? TAG_PATTERN : HANDLE_PATTERN
+  return raw
+    .replace(pattern, (match, token: string) =>
+      token.toLowerCase() === name ? " " : match
+    )
+    .replace(/\s+/g, " ")
+    .trim()
+}

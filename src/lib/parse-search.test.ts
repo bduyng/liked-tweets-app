@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test"
 
-import { parseSearchQuery } from "./parse-search"
+import { parseSearchQuery, toggleSearchToken } from "./parse-search"
 
 describe("parseSearchQuery", () => {
   it("leaves plain text as a query", () => {
@@ -118,5 +118,23 @@ describe("parseSearchQuery", () => {
       tags: ["日本語"],
       authors: [],
     })
+  })
+})
+
+describe("toggleSearchToken", () => {
+  it("appends a missing tag or author", () => {
+    expect(toggleSearchToken("shaders", "tag", "threejs")).toBe(
+      "shaders #threejs"
+    )
+    expect(toggleSearchToken("", "author", "Baconbrix")).toBe("@baconbrix")
+  })
+
+  it("removes a token that is already active, ignoring case", () => {
+    expect(toggleSearchToken("#GameDev shaders", "tag", "gamedev")).toBe(
+      "shaders"
+    )
+    expect(
+      toggleSearchToken("expo @Baconbrix #rn", "author", "baconbrix")
+    ).toBe("expo #rn")
   })
 })

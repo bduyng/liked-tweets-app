@@ -7,9 +7,6 @@ import { SafeTweet } from "@/components/safe-tweet"
 
 interface TweetListProps {
   tweetIds: Array<string>
-  onLoadMore?: () => void
-  hasMore?: boolean
-  isLoadingMore?: boolean
   /** Offset to restore on mount, so a remount lands where the user left off. */
   initialOffset?: number
   /** Reports the live scroll offset so the owner can snapshot it. */
@@ -38,26 +35,13 @@ function renderTweet({ item: tweetId }: { item: string }) {
 }
 
 export const TweetList = React.forwardRef<TweetListHandle, TweetListProps>(
-  function TweetList(
-    {
-      tweetIds,
-      onLoadMore,
-      hasMore,
-      isLoadingMore,
-      initialOffset,
-      onScrollOffsetChange,
-    },
-    ref
-  ) {
+  function TweetList({ tweetIds, initialOffset, onScrollOffsetChange }, ref) {
     const listRef = React.useRef<LegendListRef>(null)
 
     // Rows are keyed by tweet id, so prepending newer tweets keeps every
     // mounted row. Legend List measures rows itself and, with
     // `maintainVisibleContentPosition`, absorbs size changes of rows above
     // the viewport so the feed does not lurch while tweets finish loading.
-    const handleEndReached = React.useCallback(() => {
-      if (hasMore && !isLoadingMore) onLoadMore?.()
-    }, [hasMore, isLoadingMore, onLoadMore])
 
     const handleScroll = React.useCallback(
       (event: { nativeEvent: { contentOffset: { y: number } } }) => {
@@ -93,15 +77,16 @@ export const TweetList = React.forwardRef<TweetListHandle, TweetListProps>(
         drawDistance={1500}
         initialScrollOffset={initialOffset ?? 0}
         maintainVisibleContentPosition
-        onEndReached={handleEndReached}
-        onEndReachedThreshold={1}
         onScroll={handleScroll}
+        // The loader returns the whole result set, so the end of the list
+        // is the end of the results — say so instead of showing a skeleton
+        // that never resolves.
         ListFooterComponent={
-          hasMore ? (
-            <div className="mx-auto max-w-xl px-4">
-              <TweetSkeleton isLoading />
-            </div>
-          ) : null
+          <p className="mx-auto max-w-xl px-4 py-8 text-center text-xs text-muted-foreground">
+            {tweetIds.length === 1
+              ? "That's the only result"
+              : `End of results · ${tweetIds.length.toLocaleString("en-US")} tweets`}
+          </p>
         }
         className="h-full w-full overscroll-contain"
         contentContainerClassName="py-2"
@@ -120,10 +105,10 @@ export const TweetList = React.forwardRef<TweetListHandle, TweetListProps>(
  * that happens above the fold, every row below it slides. Reserving a
  * realistic height keeps the correction small and keeps it local.
  */
-function TweetSkeleton({ isLoading = false }: { isLoading?: boolean }) {
+function TweetSkeleton() {
   return (
     <div
-      aria-hidden={isLoading ? undefined : true}
+      aria-hidden
       className="flex min-h-[420px] flex-col gap-3 py-3"
       data-testid="tweet-skeleton"
     >
