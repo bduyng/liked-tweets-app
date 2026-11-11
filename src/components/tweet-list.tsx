@@ -53,8 +53,10 @@ export const TweetList = React.forwardRef<TweetListHandle, TweetListProps>(
     React.useImperativeHandle(
       ref,
       () => ({
+        // The list scrolls the window, and its offset 0 sits below the page
+        // header — scroll the document itself so the header area is shown too.
         scrollToTop: () => {
-          void listRef.current?.scrollToOffset({ offset: 0, animated: false })
+          window.scrollTo({ top: 0, behavior: "instant" })
         },
         getScrollOffset: () => listRef.current?.getState().scroll ?? 0,
         scrollToOffset: (offset, behavior = "instant") => {
@@ -88,7 +90,8 @@ export const TweetList = React.forwardRef<TweetListHandle, TweetListProps>(
               : `End of results · ${tweetIds.length.toLocaleString("en-US")} tweets`}
           </p>
         }
-        className="h-full w-full overscroll-contain"
+        useWindowScroll
+        className="w-full"
         contentContainerClassName="py-2"
       />
     )

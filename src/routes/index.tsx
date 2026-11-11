@@ -174,11 +174,28 @@ function RouteComponent() {
     return () => clearInterval(interval)
   }, [])
 
-  const handleRefreshClick = () => {
+  // Set while a refresh is in flight. The jump to the top has to wait for
+  // the new ids: the list anchors on the current first row when rows are
+  // prepended, so scrolling first would leave the reader below the new ones.
+  const scrollToTopOnLoadRef = React.useRef(false)
+
+  const handleRefreshClick = async () => {
     setNewTweetIds([])
+    scrollToTopOnLoadRef.current = true
     tweetListRef.current?.scrollToTop()
-    void router.invalidate()
+    await router.invalidate()
   }
+
+  React.useEffect(() => {
+    if (!scrollToTopOnLoadRef.current) return
+    scrollToTopOnLoadRef.current = false
+    // One frame for the list to lay out the prepended rows.
+    const frame = requestAnimationFrame(() => {
+      scrollOffsetRef.current = 0
+      tweetListRef.current?.scrollToTop()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [savedTweetIds])
 
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
@@ -257,6 +274,25 @@ function RouteComponent() {
           />
         }
       >
+        {/* New likes only belong at the top of the unfiltered feed. */}
+        {newTweetIds.length > 0 && !hasActiveSearch && (
+          // Zero-height sticky row: floats over the feed below the header
+          // without pushing the first tweet down.
+          <div className="sticky top-20 z-20 flex h-0 justify-center">
+            <Button
+              onClick={() => void handleRefreshClick()}
+              className="h-8 rounded-full bg-blue-500 px-4 py-0 text-xs font-bold text-white shadow-lg hover:bg-blue-600"
+            >
+              <HugeiconsIcon
+                icon={ArrowUp01Icon}
+                className="mr-1 size-3"
+                strokeWidth={2.5}
+              />
+              {newTweetIds.length} new{" "}
+              {newTweetIds.length === 1 ? "tweet" : "tweets"}
+            </Button>
+          </div>
+        )}
         {savedTweetIds.length === 0 ? (
           <NoResults
             query={q.trim()}
@@ -270,22 +306,6 @@ function RouteComponent() {
             initialOffset={scrollOffsetRef.current}
             onScrollOffsetChange={handleScrollOffsetChange}
           />
-        )}
-        {newTweetIds.length > 0 && (
-          <div className="absolute top-4 left-1/2 z-20 -translate-x-1/2">
-            <Button
-              onClick={handleRefreshClick}
-              className="h-8 rounded-full bg-blue-500 px-4 py-0 text-xs font-bold text-white shadow-lg hover:bg-blue-600"
-            >
-              <HugeiconsIcon
-                icon={ArrowUp01Icon}
-                className="mr-1 size-3"
-                strokeWidth={2.5}
-              />
-              {newTweetIds.length} new{" "}
-              {newTweetIds.length === 1 ? "tweet" : "tweets"}
-            </Button>
-          </div>
         )}
       </RightPanelLayout>
     </SidebarProvider>
@@ -314,7 +334,11 @@ function RightPanelLayout({
       keyboardShortcut="."
       className="min-w-0 flex-1"
     >
-      <SidebarInset className="flex h-svh min-w-0 flex-col">
+      {/*
+        The page itself scrolls (not an inner box) so iOS's tap-the-status-bar
+        gesture, which only scrolls the document, jumps the feed to the top.
+      */}
+      <SidebarInset className="min-w-0">
         {/*
           Three columns: the middle one is the feed's own width (max-w-xl with
           the same px-4 gutter), and the equal 1fr sides keep it centred over
@@ -342,9 +366,7 @@ function RightPanelLayout({
             <RightPanelToggle />
           </div>
         </header>
-        <div className="relative min-h-0 flex-1 overflow-hidden">
-          {children}
-        </div>
+        <div className="relative">{children}</div>
       </SidebarInset>
       {sidebar}
     </SidebarProvider>
@@ -391,7 +413,7 @@ function NoResults({
   onClear: () => void
 }) {
   return (
-    <Empty className="h-full">
+    <Empty className="min-h-[calc(100svh-4rem)]">
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <HugeiconsIcon icon={SearchRemoveIcon} strokeWidth={2} />
