@@ -7,6 +7,7 @@ import { getXSessionHeaders } from "./x-session"
 import { getSqlClient } from "@/data/db"
 import { parseSearchQuery } from "./parse-search"
 import { SINCE_WINDOWS } from "./feed-filters"
+import { likedAtTimestamps, scanLikesPage } from "./like-sync"
 import type { SinceWindow } from "./feed-filters"
 
 type LikeEntry = {
@@ -214,127 +215,145 @@ function extractBottomCursor(entries: Array<LikeEntry>): string | null {
   return cursorEntry?.content?.value || null
 }
 
-export async function updateTweets() {
+/**
+ * Minimum gap between two syncs against X. Every open tab asks for a sync
+ * once a minute; this keeps those asks from turning into one X request each.
+ */
+const SYNC_MIN_INTERVAL_SECONDS = 50
+
+/**
+ * Claims the right to sync, at most once per SYNC_MIN_INTERVAL_SECONDS across
+ * every tab and server instance. A single upsert is atomic on its own, which
+ * matters here: the HTTP driver gives no session to hold a lock in.
+ */
+async function claimSyncSlot(): Promise<boolean> {
   const sql = getSqlClient()
+  const rows = await sql`
+    INSERT INTO sync_state (id, last_started_at)
+    VALUES (1, now())
+    ON CONFLICT (id) DO UPDATE SET last_started_at = now()
+      WHERE sync_state.last_started_at
+        < now() - make_interval(secs => ${SYNC_MIN_INTERVAL_SECONDS})
+    RETURNING id
+  `
+  return rows.length > 0
+}
 
-  // Get top stored tweet ID and its timestamp
-  const latestTweet =
-    await sql`SELECT id, created_at FROM tweets ORDER BY created_at DESC, id DESC LIMIT 1`
-  const topId = latestTweet[0]?.id
-  let lastTimestamp = latestTweet[0]?.created_at
-    ? new Date(latestTweet[0].created_at)
-    : new Date()
+/**
+ * Pulls likes newer than what is stored and saves them. Returns the ids that
+ * were actually inserted, newest first. Skips the X request entirely when
+ * another caller synced moments ago.
+ */
+export async function updateTweets(): Promise<Array<string>> {
+  if (!(await claimSyncSlot())) {
+    console.log("Synced recently; skipping X request.")
+    return []
+  }
 
-  console.log(`Top stored tweet ID: ${topId || "none"}`)
-
+  const sql = getSqlClient()
+  const newItems: Array<ExtractedTweet> = []
   let cursor = ""
-  const allNewIds: Array<string> = []
-  let foundTop = false
+  let streak = 0
   let pageCount = 0
 
   while (true) {
     pageCount++
     console.log(`Fetching page ${pageCount} with cursor: ${cursor}`)
 
-    try {
-      const { entries } = await fetchLikedRawTweetIds(cursor, pageCount)
+    const { entries } = await fetchLikedRawTweetIds(cursor, pageCount)
+    if (entries.length === 0) break
 
-      if (!entries || entries.length === 0) {
-        console.log("No more entries returned.")
-        break
-      }
+    const pageItems = entries
+      .map(extractTweetData)
+      .filter((t): t is ExtractedTweet => t !== null)
+    const pageIds = pageItems.map((t) => t.id)
+    const stored = await sql`SELECT id FROM tweets WHERE id = ANY(${pageIds})`
+    const storedIds = new Set(stored.map((r) => r.id as string))
+    const seen = new Set(newItems.map((t) => t.id))
 
-      const pageItems: Array<ExtractedTweet> = []
-      for (const entry of entries) {
-        const tweetData = extractTweetData(entry)
-        if (tweetData) {
-          if (tweetData.id === topId) {
-            console.log(`Reached top stored tweet ID: ${tweetData.id}`)
-            foundTop = true
-            break
-          }
-          pageItems.push(tweetData)
-        }
-      }
+    const scan = scanLikesPage(
+      pageIds,
+      (id) => storedIds.has(id) || seen.has(id),
+      streak
+    )
+    streak = scan.streak
+    const fresh = new Set(scan.newIds)
+    newItems.push(...pageItems.filter((t) => fresh.has(t.id)))
+    if (scan.caughtUp) break
 
-      if (pageItems.length > 0) {
-        console.log(
-          `Found ${pageItems.length} new tweets in this page. Saving to DB...`
-        )
+    const nextCursor = extractBottomCursor(entries)
+    if (!nextCursor || nextCursor === cursor) break
+    cursor = nextCursor
 
-        // We received tweets from newest to oldest.
-        // To keep the timeline moving forward, the newest (first in array) should have the largest timestamp.
-        const reversedItems = [...pageItems].reverse()
-        for (const item of reversedItems) {
-          // Increment timestamp by 1 second to ensure uniqueness and order
-          lastTimestamp = new Date(lastTimestamp.getTime() + 1000)
-          const timestampStr = lastTimestamp.toISOString()
-
-          const result = await sql`
-            INSERT INTO tweets (
-              id, text, created_at, posted_at, screen_name, author_name,
-              lang, tags, retweet_count, like_count, reply_count, quote_count,
-              has_media
-            )
-            VALUES (
-              ${item.id}, ${item.text}, ${timestampStr}, ${item.posted_at},
-              ${item.screen_name}, ${item.author_name}, ${item.lang},
-              ${item.tags}, ${item.retweet_count}, ${item.like_count},
-              ${item.reply_count}, ${item.quote_count}, ${item.has_media}
-            )
-            ON CONFLICT (id) DO UPDATE SET
-              -- A re-fetch that comes back without a body must not erase what
-              -- we already have, so text and its derived tags are only
-              -- replaced when the new payload actually carries content.
-              text          = CASE WHEN btrim(EXCLUDED.text) <> '' THEN EXCLUDED.text ELSE tweets.text END,
-              tags          = CASE WHEN btrim(EXCLUDED.text) <> '' THEN EXCLUDED.tags ELSE tweets.tags END,
-              posted_at     = COALESCE(EXCLUDED.posted_at, tweets.posted_at),
-              screen_name   = COALESCE(EXCLUDED.screen_name, tweets.screen_name),
-              author_name   = COALESCE(EXCLUDED.author_name, tweets.author_name),
-              lang          = COALESCE(EXCLUDED.lang, tweets.lang),
-              retweet_count = COALESCE(EXCLUDED.retweet_count, tweets.retweet_count),
-              like_count    = COALESCE(EXCLUDED.like_count, tweets.like_count),
-              reply_count   = COALESCE(EXCLUDED.reply_count, tweets.reply_count),
-              quote_count   = COALESCE(EXCLUDED.quote_count, tweets.quote_count),
-              has_media     = COALESCE(EXCLUDED.has_media, tweets.has_media)
-            RETURNING id
-          `
-          if (result.length > 0) {
-            console.log(`Saved new tweet ID: ${item.id} at ${timestampStr}`)
-          }
-        }
-        allNewIds.push(...pageItems.map((i) => i.id))
-      }
-
-      if (foundTop) break
-
-      const nextCursor = extractBottomCursor(entries)
-      if (!nextCursor || nextCursor === cursor) {
-        console.log("No more cursors available.")
-        break
-      }
-      cursor = nextCursor
-    } catch (error) {
-      console.error(`Error in updateTweets at page ${pageCount}:`, error)
-      throw error // Re-throw to be caught by the server function
-    }
-
-    // Safety break to prevent infinite loops during dev
+    // Safety net for an empty database or a broken stored timeline.
     if (pageCount > 5) {
-      console.log("Reached safety limit of 5 pages.")
+      console.log("Reached safety limit of 6 pages.")
       break
     }
-
     await new Promise((r) => setTimeout(r, 1000))
   }
 
-  if (allNewIds.length === 0) {
+  if (newItems.length === 0) {
     console.log("No new tweets to add.")
-  } else {
-    console.log(`Finished updating database. Added ${allNewIds.length} tweets.`)
+    return []
   }
 
-  return allNewIds
+  const [latest] = await sql`SELECT max(created_at) AS at FROM tweets`
+  const likedAt = likedAtTimestamps(
+    newItems.length,
+    new Date(),
+    latest?.at ? new Date(latest.at) : null
+  )
+  const rows = newItems.map((item, i) => ({ ...item, created_at: likedAt[i] }))
+
+  // One statement for the whole batch. ON CONFLICT DO NOTHING plus RETURNING
+  // reports only rows this call inserted, so a race with another sync can
+  // never surface an old tweet as new.
+  const inserted = await sql`
+    INSERT INTO tweets (
+      id, text, created_at, posted_at, screen_name, author_name, lang, tags,
+      retweet_count, like_count, reply_count, quote_count, has_media
+    )
+    SELECT
+      r.id, r.text, r.created_at, r.posted_at::timestamptz, r.screen_name,
+      r.author_name, r.lang,
+      ARRAY(SELECT jsonb_array_elements_text(r.tags)),
+      r.retweet_count, r.like_count, r.reply_count, r.quote_count, r.has_media
+    FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS r(
+      id text, text text, created_at timestamptz, posted_at text,
+      screen_name text, author_name text, lang text, tags jsonb,
+      retweet_count int, like_count int, reply_count int, quote_count int,
+      has_media boolean
+    )
+    ON CONFLICT (id) DO NOTHING
+    RETURNING id, created_at
+  `
+  const ids = inserted
+    .sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at))
+    .map((r) => r.id as string)
+  console.log(`Finished updating database. Added ${ids.length} tweets.`)
+  return ids
+}
+
+/** Ids of likes stored after `since`, newest first. */
+export async function getTweetIdsLikedAfter(
+  since: string
+): Promise<Array<string>> {
+  const sql = getSqlClient()
+  const rows = await sql`
+    SELECT id FROM tweets
+    WHERE created_at > ${since}::timestamptz
+    ORDER BY created_at DESC, id DESC
+    LIMIT 500
+  `
+  return rows.map((r) => r.id as string)
+}
+
+/** Timestamp of the newest stored like, the feed's "seen up to" mark. */
+export async function getLatestLikedAt(): Promise<string | null> {
+  const sql = getSqlClient()
+  const [row] = await sql`SELECT max(created_at) AS at FROM tweets`
+  return row?.at ? new Date(row.at).toISOString() : null
 }
 
 export type TweetSearch = {

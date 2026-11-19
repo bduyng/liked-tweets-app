@@ -1,15 +1,29 @@
 import { createServerFn } from "@tanstack/react-start"
 import {
   getDatabaseStats,
+  getLatestLikedAt,
   getSavedTweetsFromDb,
+  getTweetIdsLikedAfter,
   updateTweets,
 } from "./tweets.server"
 
-export const refreshTweets = createServerFn({ method: "POST" }).handler(
-  async () => {
-    const newIds = await updateTweets()
-    return newIds
-  }
+/**
+ * Syncs likes from X (throttled server-side) and returns every like stored
+ * after `since`, the newest like the caller already shows. Answering from the
+ * database rather than from this call's sync means a tab still learns about
+ * likes another tab's sync pulled in.
+ */
+export const refreshTweets = createServerFn({ method: "POST" })
+  .validator((data: { since: string | null }) => data)
+  .handler(async ({ data }) => {
+    await updateTweets()
+    const latest = await getLatestLikedAt()
+    const ids = data.since ? await getTweetIdsLikedAfter(data.since) : []
+    return { ids, latest }
+  })
+
+export const fetchLatestLikedAt = createServerFn({ method: "GET" }).handler(
+  async () => getLatestLikedAt()
 )
 
 export const fetchSavedTweetIds = createServerFn({ method: "GET" }).handler(

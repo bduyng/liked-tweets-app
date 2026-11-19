@@ -30,7 +30,11 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { useSearchHistory } from "@/hooks/use-search-history"
-import { fetchSavedTweetIds, refreshTweets } from "@/lib/tweets.functions"
+import {
+  fetchLatestLikedAt,
+  fetchSavedTweetIds,
+  refreshTweets,
+} from "@/lib/tweets.functions"
 import { parseSinceWindow } from "@/lib/feed-filters"
 import { cn } from "@/lib/utils"
 
@@ -71,15 +75,18 @@ export const Route = createFileRoute("/")({
         since: deps.since,
       },
     })
-    const dbVersion = await getServerlessDriverData()
-    return { savedTweetIds, dbVersion }
+    const [dbVersion, latestLikedAt] = await Promise.all([
+      getServerlessDriverData(),
+      fetchLatestLikedAt(),
+    ])
+    return { savedTweetIds, dbVersion, latestLikedAt }
   },
   component: RouteComponent,
 })
 
 function RouteComponent() {
   const router = useRouter()
-  const { savedTweetIds } = Route.useLoaderData()
+  const { savedTweetIds, latestLikedAt } = Route.useLoaderData()
 
   const [q, setQ] = useQueryState(
     "q",
@@ -142,6 +149,19 @@ function RouteComponent() {
     tweetListRef.current?.scrollToTop()
   }, [q])
 
+  // Newest like this tab already shows. A refresh asks for likes after it,
+  // so likes pulled in by another tab's sync still reach this one. Moves
+  // forward when the loader reloads (the chip click) and never backward.
+  const seenUpToRef = React.useRef<string | null>(latestLikedAt)
+  React.useEffect(() => {
+    if (
+      latestLikedAt &&
+      (!seenUpToRef.current || latestLikedAt > seenUpToRef.current)
+    ) {
+      seenUpToRef.current = latestLikedAt
+    }
+  }, [latestLikedAt])
+
   // Update ref whenever state changes
   React.useEffect(() => {
     isRefreshingRef.current = isRefreshing
@@ -155,10 +175,12 @@ function RouteComponent() {
 
       setIsRefreshing(true)
       try {
-        const result = await refreshTweets()
-        if (result && result.length > 0) {
-          setNewTweetIds((prev) => [...new Set([...result, ...prev])])
-        }
+        const { ids } = await refreshTweets({
+          data: { since: seenUpToRef.current },
+        })
+        // `ids` is everything after the mark, so it replaces rather than
+        // adds to the list: the count stays exact across repeated polls.
+        setNewTweetIds(ids)
       } catch (error) {
         console.error(
           "Failed to refresh tweets:",

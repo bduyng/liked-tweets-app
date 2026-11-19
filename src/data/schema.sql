@@ -20,10 +20,11 @@ CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TABLE IF NOT EXISTS tweets (
   id            TEXT PRIMARY KEY,
 
-  -- When the row was captured locally. This is a fabricated sequence
-  -- (Date.now() + 1s per insert) and does NOT reflect when the tweet was
-  -- posted. Ordering by it means "order I liked these", not "chronological".
-  -- Use posted_at for the real publish time.
+  -- When the like was first seen by the sync. X does not expose the real
+  -- like time, so this is the closest signal: accurate to the sync interval
+  -- for new likes. Rows from the initial backfill carry a fabricated
+  -- sequence (+1s per row) that only preserves order. Ordering by it means
+  -- "order I liked these"; use posted_at for the real publish time.
   created_at    TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
   -- Real publish time from the tweet payload, when available.
@@ -136,3 +137,12 @@ CREATE INDEX IF NOT EXISTS idx_search_history_last_searched_at
 CREATE INDEX IF NOT EXISTS idx_search_history_pinned
   ON search_history (pinned_at DESC)
   WHERE pinned;
+
+-- ---------------------------------------------------------------------------
+-- Sync throttle. A single row whose timestamp is claimed with a conditional
+-- upsert, so all tabs and server instances share one sync per interval.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS sync_state (
+  id              INTEGER PRIMARY KEY CHECK (id = 1),
+  last_started_at TIMESTAMPTZ NOT NULL
+);
