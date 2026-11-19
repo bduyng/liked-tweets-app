@@ -79,6 +79,9 @@ export const TweetList = React.forwardRef<TweetListHandle, TweetListProps>(
         drawDistance={1500}
         initialScrollOffset={initialOffset ?? 0}
         maintainVisibleContentPosition
+        // Each row owns the state of its tweet embed (fetch, load, size), so
+        // a recycled row would briefly show the previous tweet.
+        recycleItems={false}
         onScroll={handleScroll}
         // The loader returns the whole result set, so the end of the list
         // is the end of the results — say so instead of showing a skeleton
