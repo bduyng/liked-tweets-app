@@ -65,17 +65,18 @@ export const Route = createFileRoute("/")({
     since: search.since,
   }),
   loader: async ({ deps }) => {
-    const savedTweetIds = await (fetchSavedTweetIds as any)({
-      data: {
-        query: deps.q,
-        author: deps.author,
-        tag: deps.tag,
-        sort: deps.sort,
-        media: deps.media,
-        since: deps.since,
-      },
-    })
-    const [dbVersion, latestLikedAt] = await Promise.all([
+    // Independent reads, so they run together rather than one after another.
+    const [savedTweetIds, dbVersion, latestLikedAt] = await Promise.all([
+      fetchSavedTweetIds({
+        data: {
+          query: deps.q,
+          author: deps.author,
+          tag: deps.tag,
+          sort: deps.sort,
+          media: deps.media,
+          since: deps.since,
+        },
+      }),
       getServerlessDriverData(),
       fetchLatestLikedAt(),
     ])
