@@ -98,19 +98,22 @@ function SidebarProvider({
     return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open)
   }, [isMobile, setOpen, setOpenMobile])
 
-  // Adds a keyboard shortcut to toggle the sidebar.
+  // Adds a keyboard shortcut to toggle the sidebar. The handler is an effect
+  // event so it always sees the current toggle without re-subscribing the
+  // listener each time `isMobile` flips.
+  const onShortcut = React.useEffectEvent(() => toggleSidebar())
   React.useEffect(() => {
     if (!keyboardShortcut) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === keyboardShortcut && (event.metaKey || event.ctrlKey)) {
         event.preventDefault()
-        toggleSidebar()
+        onShortcut()
       }
     }
 
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [toggleSidebar, keyboardShortcut])
+  }, [keyboardShortcut])
 
   // We add a state so that we can do data-state="expanded" or "collapsed".
   // This makes it easier to style the sidebar with Tailwind classes.
