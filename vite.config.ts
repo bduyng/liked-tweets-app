@@ -6,10 +6,23 @@ import tailwindcss from "@tailwindcss/vite"
 import { nitro } from "nitro/vite"
 
 const config = defineConfig(({ command }) => ({
+  staged: {
+    "*": "vp check --fix",
+  },
   lint: {
     ignorePatterns: [".vercel/**", ".tanstack/**", ".examples/**", "raw/**"],
-    jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
-    rules: { "vite-plus/prefer-vite-plus-imports": "error" },
+    jsPlugins: [
+      "./lint/react-autofix.js",
+      { name: "vite-plus", specifier: "vite-plus/oxlint-plugin" },
+    ],
+    rules: {
+      "react-autofix/no-random-in-render": "error",
+      "react-autofix/effect-event-for-listeners": "error",
+      "react-autofix/legend-list-recycle-items": "error",
+      "react-autofix/server-fn-validator": "error",
+      "react-autofix/parallel-loader-awaits": "error",
+      "vite-plus/prefer-vite-plus-imports": "error",
+    },
     options: { typeAware: true, typeCheck: true },
   },
   // `bun fmt` reads this block, so it stays the single formatter config.
@@ -26,6 +39,7 @@ const config = defineConfig(({ command }) => ({
       functions: ["cn", "cva"],
     },
     ignorePatterns: [
+      "lint/react-autofix.js",
       "package-lock.json",
       "pnpm-lock.yaml",
       "yarn.lock",

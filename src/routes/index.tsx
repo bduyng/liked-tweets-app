@@ -119,16 +119,17 @@ function RouteComponent() {
   // Typing is the search action here (results update live), so persist the
   // settled term instead of requiring Enter. The timeout also keeps prefix
   // steps out of the history while the reader is still typing.
+  const saveSearchEvent = React.useEffectEvent(saveSearch)
   React.useEffect(() => {
     const query = q.trim()
     if (query.length < 2) return
 
     const timeout = setTimeout(() => {
-      void saveSearch(query)
+      void saveSearchEvent(query)
     }, 1500)
 
     return () => clearTimeout(timeout)
-  }, [q, saveSearch])
+  }, [q])
 
   const [newTweetIds, setNewTweetIds] = React.useState<Array<string>>([])
   const [isRefreshing, setIsRefreshing] = React.useState(false)
