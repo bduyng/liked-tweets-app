@@ -98,9 +98,7 @@ function SidebarProvider({
     return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open)
   }, [isMobile, setOpen, setOpenMobile])
 
-  // Adds a keyboard shortcut to toggle the sidebar. The handler is an effect
-  // event so it always sees the current toggle without re-subscribing the
-  // listener each time `isMobile` flips.
+  // Adds a keyboard shortcut to toggle the sidebar.
   const onShortcut = React.useEffectEvent(() => toggleSidebar())
   React.useEffect(() => {
     if (!keyboardShortcut) return
@@ -603,9 +601,7 @@ function SidebarMenuSkeleton({
 }: React.ComponentProps<"div"> & {
   showIcon?: boolean
 }) {
-  // Varied width between 50 and 90%. Derived from useId rather than
-  // Math.random so the server render and hydration pick the same value;
-  // random widths made every SSR page log a hydration mismatch.
+  // Width between 50 and 90%.
   const id = React.useId()
   const width = React.useMemo(() => {
     let hash = 0

@@ -256,7 +256,9 @@ const noRandomInRender = {
           context.report({
             node,
             message:
-              "Math.random() in render causes a hydration mismatch. Derive the value from React.useId().",
+              "Math.random() runs during render, so the server HTML and the client's first render get different values (hydration mismatch). " +
+              "Fix: derive the value from `const id = React.useId()` (hash its characters to a number), " +
+              "or keep a fixed initial value and randomise it in useEffect, which runs on the client only.",
           })
           return
         }
@@ -276,7 +278,10 @@ const noRandomInRender = {
         reported.add(hookCall)
 
         const message =
-          "Math.random() in a render-time initialiser causes a hydration mismatch. Derive the value from React.useId()."
+          `Math.random() inside this ${hook} initialiser runs during render, so server and client get different values (hydration mismatch). ` +
+          (hook === "useState"
+            ? "Fix: if the value never changes, drop the setter and run `vp lint --fix` (it rewrites to useMemo over React.useId()); if it must change later, start from a fixed value and randomise in useEffect."
+            : "Fix: run `vp lint --fix` (it derives the value from React.useId()).")
         const declarator = hookCall.parent
         const statement = declarator?.parent
         const fixable =
@@ -402,12 +407,14 @@ const effectEventForListeners = {
           })
           if (!onlyLaterCalls || calls.length === 0) continue
 
-          const message = `"${dep.name}" is only called from a callback inside this effect, so listing it as a dependency re-subscribes the effect whenever it changes. Read it through useEffectEvent.`
+          const canFix = supportsEffectEvent(context.filename)
+          const message =
+            `\`${dep.name}\` is only called from a callback inside this effect (a listener or timer), yet it is a dependency, so the effect tears down and re-subscribes every time \`${dep.name}\` changes identity. ` +
+            (canFix
+              ? `Fix: run \`vp lint --fix\` (it adds \`const ${dep.name}Event = useEffectEvent(${dep.name})\`, calls that inside the callback, and drops \`${dep.name}\` from the dependencies).`
+              : `Fix: React here is older than 19.2, so useEffectEvent is unavailable. Keep the latest function in a ref (\`const ${dep.name}Ref = useRef(${dep.name}); ${dep.name}Ref.current = ${dep.name}\`), call \`${dep.name}Ref.current()\` in the callback, and drop \`${dep.name}\` from the dependencies.`)
           const statement = node.parent
-          if (
-            statement?.type !== "ExpressionStatement" ||
-            !supportsEffectEvent(context.filename)
-          ) {
+          if (statement?.type !== "ExpressionStatement" || !canFix) {
             context.report({ node: dep, message })
             continue
           }
@@ -445,15 +452,176 @@ const effectEventForListeners = {
 
 // ---------------------------------------------------------------------------
 // Rule: legend-list-recycle-items
+//
+// Recycling reuses a row component for a different item. That is faster, and
+// safe when rows hold no local state (or keep it in useRecyclingState /
+// useRecyclingEffect, which reset per item). The rule reads the components
+// renderItem renders, including ones imported from project files, and picks
+// the value; it only asks a human when a row comes from a package.
 // ---------------------------------------------------------------------------
+
+const STATEFUL_HOOK = /\buse(?:State|Reducer|Ref|Effect|LayoutEffect|SyncExternalStore)\b/
+const STATEFUL_HOOK_NAMES = /\buse(?:State|Reducer|Ref|Effect|LayoutEffect|SyncExternalStore)\b/g
+const RECYCLING_HOOK = /\buseRecycling(?:State|Effect)\b/
+const SOURCE_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", "/index.tsx", "/index.ts", "/index.jsx", "/index.js"]
+
+const tsconfigCache = new Map()
+
+function tsconfigPathsFor(filename) {
+  let dir = dirname(filename)
+  while (true) {
+    if (tsconfigCache.has(dir)) return tsconfigCache.get(dir)
+    const file = join(dir, "tsconfig.json")
+    if (existsSync(file)) {
+      let result = { baseDir: dir, paths: {} }
+      try {
+        const text = readFileSync(file, "utf8")
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .replace(/(^|[^:"])\/\/.*$/gm, "$1")
+          .replace(/,(\s*[}\]])/g, "$1")
+        const options = JSON.parse(text).compilerOptions ?? {}
+        result = { baseDir: join(dir, options.baseUrl ?? "."), paths: options.paths ?? {} }
+      } catch {}
+      tsconfigCache.set(dir, result)
+      return result
+    }
+    const parent = dirname(dir)
+    if (parent === dir) return null
+    dir = parent
+  }
+}
+
+function withExtension(base) {
+  if (existsSync(base) && /\.[jt]sx?$/.test(base)) return base
+  for (const ext of SOURCE_EXTENSIONS) if (existsSync(base + ext)) return base + ext
+  return null
+}
+
+/** Project file an import points at, or null for a package. */
+function resolveImport(filename, source) {
+  if (source.startsWith(".")) return withExtension(join(dirname(filename), source))
+  const tsconfig = tsconfigPathsFor(filename)
+  if (!tsconfig) return null
+  for (const [pattern, targets] of Object.entries(tsconfig.paths)) {
+    const prefix = pattern.replace(/\*$/, "")
+    if (pattern.endsWith("*") ? !source.startsWith(prefix) : source !== pattern) continue
+    for (const target of targets) {
+      const mapped = target.replace(/\*$/, source.slice(prefix.length))
+      const found = withExtension(join(tsconfig.baseDir, mapped))
+      if (found) return found
+    }
+  }
+  return null
+}
+
+/** A component or function defined at the top level of this file. */
+function localFunction(program, name) {
+  for (const stmt of program.body) {
+    const decl = stmt.type === "ExportNamedDeclaration" ? stmt.declaration : stmt
+    if (decl?.type === "FunctionDeclaration" && decl.id?.name === name) return decl
+    if (decl?.type !== "VariableDeclaration") continue
+    for (const d of decl.declarations) {
+      if (d.id.type !== "Identifier" || d.id.name !== name) continue
+      let init = d.init
+      // memo(...), forwardRef(...), useCallback(...)
+      while (init?.type === "CallExpression" && init.arguments.length > 0) init = init.arguments[0]
+      if (isFunction(init)) return init
+    }
+  }
+  return null
+}
+
+function renderedComponents(fn) {
+  const names = new Set()
+  walk(fn, (n) => {
+    if (n.type !== "JSXOpeningElement") return
+    if (n.name.type === "JSXIdentifier" && /^[A-Z]/.test(n.name.name)) names.add(n.name.name)
+    if (n.name.type === "JSXMemberExpression") names.add(jsxNameText(n.name))
+  })
+  return names
+}
+
+/** `<Foo.Bar>` -> "Foo.Bar" */
+const jsxNameText = (n) =>
+  n.type === "JSXMemberExpression" ? `${jsxNameText(n.object)}.${n.property.name}` : n.name
+
+/**
+ * What recycling would do to rows rendered by `fn`:
+ *   { kind: "stateful", where }  local state would leak between items
+ *   { kind: "pure" }             safe to recycle
+ *   { kind: "unknown", where }   a row comes from a package; can't read it
+ */
+function rowVerdict(context, fn, seen = new Set(), depth = 0) {
+  const program = context.sourceCode.ast
+  const src = context.sourceCode.getText()
+  const text = src.slice(...range(fn))
+  if (depth > 0 && !RECYCLING_HOOK.test(text) && STATEFUL_HOOK.test(text)) {
+    return { kind: "stateful", where: `${functionName(fn) ?? "the row"} calls ${hooksIn(text)}` }
+  }
+  let unknown = null
+  for (const name of renderedComponents(fn)) {
+    if (seen.has(name)) continue
+    seen.add(name)
+    let verdict
+    const local = !name.includes(".") && localFunction(program, name)
+    if (local) {
+      verdict = depth < 3 ? rowVerdict(context, local, seen, depth + 1) : { kind: "pure" }
+    } else {
+      verdict = importedVerdict(context, name)
+    }
+    if (verdict.kind === "stateful") return verdict
+    if (verdict.kind === "unknown") unknown ??= verdict
+  }
+  return unknown ?? { kind: "pure" }
+}
+
+const hooksIn = (text) => [...new Set(text.match(STATEFUL_HOOK_NAMES))].join("/")
+
+function importedVerdict(context, name) {
+  const root = name.split(".")[0]
+  for (const stmt of context.sourceCode.ast.body) {
+    if (stmt.type !== "ImportDeclaration") continue
+    if (!stmt.specifiers.some((s) => s.local.name === root)) continue
+    const source = stmt.source.value
+    const file = resolveImport(context.filename, source)
+    if (!file) return { kind: "unknown", where: `<${name}> from the package "${source}"` }
+    let text = ""
+    try {
+      text = readFileSync(file, "utf8")
+    } catch {
+      return { kind: "unknown", where: `<${name}> from "${source}"` }
+    }
+    if (RECYCLING_HOOK.test(text)) return { kind: "pure" }
+    if (STATEFUL_HOOK.test(text)) {
+      return { kind: "stateful", where: `<${name}> (${source}) calls ${hooksIn(text)}` }
+    }
+    return { kind: "pure" }
+  }
+  return { kind: "unknown", where: `<${name}>, which is not defined or imported in this file` }
+}
+
+function renderItemFunction(context, node) {
+  const attr = node.attributes.find((a) => a.name?.name === "renderItem")
+  const expr = attr?.value?.type === "JSXExpressionContainer" ? attr.value.expression : null
+  if (isFunction(expr)) return expr
+  if (expr?.type === "Identifier") return localFunction(context.sourceCode.ast, expr.name)
+  return null
+}
+
+function recycleValue(attr) {
+  if (!attr) return undefined
+  if (attr.value === null) return true
+  const expr = attr.value?.type === "JSXExpressionContainer" ? attr.value.expression : null
+  return expr?.type === "Literal" && typeof expr.value === "boolean" ? expr.value : "dynamic"
+}
 
 const legendListRecycleItems = {
   meta: {
-    type: "suggestion",
+    type: "problem",
     fixable: "code",
     docs: {
       description:
-        "Legend List warns on every load when recycleItems is unset. Set it explicitly; false is the safe choice for rows that hold state.",
+        "Chooses recycleItems for <LegendList> from what its rows do: true (faster) for stateless rows, false when rows keep local state.",
     },
   },
   create(context) {
@@ -466,23 +634,60 @@ const legendListRecycleItems = {
               ? node.name.property.name
               : null
         if (name !== "LegendList") return
-        const hasProp = node.attributes.some(
-          (a) => a.type === "JSXSpreadAttribute" || a.name?.name === "recycleItems"
-        )
-        if (hasProp) return
-        context.report({
-          node,
-          message:
-            "Set recycleItems explicitly on LegendList (false keeps each row's own state; true only for stateless rows).",
-          fix: (fixer) => fixer.insertTextAfter(node.name, " recycleItems={false}"),
-        })
+        if (node.attributes.some((a) => a.type === "JSXSpreadAttribute")) return
+
+        const attr = node.attributes.find((a) => a.name?.name === "recycleItems")
+        const value = recycleValue(attr)
+        if (value === "dynamic") return
+
+        const fn = renderItemFunction(context, node)
+        const verdict = fn
+          ? rowVerdict(context, fn)
+          : { kind: "unknown", where: "renderItem, which is not a function defined in this file" }
+        const set = (bool) => (fixer) =>
+          attr
+            ? fixer.replaceText(attr, `recycleItems={${bool}}`)
+            : fixer.insertTextAfter(node.name, ` recycleItems={${bool}}`)
+
+        if (verdict.kind === "stateful" && value !== false) {
+          context.report({
+            node: attr ?? node,
+            message:
+              `${value === true ? "recycleItems is on, but" : "recycleItems is unset and"} the rows keep local state: ${verdict.where}. ` +
+              "With recycling, a row component is reused for another item and keeps the previous item's state. " +
+              "Fix: set recycleItems={false} (vp lint --fix does this). " +
+              'For the faster option, move that state into useRecyclingState / useRecyclingEffect from "@legendapp/list" (they reset per item); then this rule accepts recycleItems={true}.',
+            fix: set(false),
+          })
+          return
+        }
+        if (verdict.kind === "pure" && value === undefined) {
+          context.report({
+            node,
+            message:
+              "recycleItems is unset and the rows hold no local state, so recycling is safe and faster. " +
+              "Fix: set recycleItems={true} (vp lint --fix does this).",
+            fix: set(true),
+          })
+          return
+        }
+        if (verdict.kind === "unknown" && value === undefined) {
+          context.report({
+            node,
+            message:
+              `recycleItems is unset and this rule cannot read ${verdict.where}. ` +
+              "Fix: open that component. If it, or anything it renders, calls useState/useReducer/useRef/useEffect, set recycleItems={false}; " +
+              "if it only renders its props, set recycleItems={true}.",
+          })
+        }
       },
     }
   },
 }
 
 // ---------------------------------------------------------------------------
-// Rule: server-fn-validator (report only: a schema cannot be guessed)
+// Rule: server-fn-validator (report only: a schema cannot be guessed, so the
+// message spells out exactly what to write)
 // ---------------------------------------------------------------------------
 
 function chainOf(call) {
@@ -511,6 +716,68 @@ const isIdentityFn = (fn) =>
       fn.body.expression.type === "Identifier" &&
       fn.body.expression.name === fn.params[0].name))
 
+/** `export const fetchThing = createServerFn(...)` -> "fetchThing". */
+function boundName(node) {
+  for (let p = node.parent; p; p = p.parent) {
+    if (p.type === "VariableDeclarator" && p.id.type === "Identifier") return p.id.name
+    if (p.type === "Program") break
+  }
+  return null
+}
+
+const capitalise = (s) => s.charAt(0).toUpperCase() + s.slice(1)
+
+/** Fields the handler reads from `data`, and calls it hands `data` to. */
+function dataUsage(context, handler) {
+  const src = context.sourceCode.getText()
+  const param = handler.params[0]
+  const fields = new Set()
+  const passedTo = new Set()
+  let dataName = null
+  if (param?.type === "ObjectPattern") {
+    const prop = param.properties.find((p) => p.key?.name === "data")
+    if (!prop) return null
+    if (prop.value.type === "ObjectPattern") {
+      for (const p of prop.value.properties) if (p.key?.name) fields.add(p.key.name)
+    } else if (prop.value.type === "Identifier") {
+      dataName = prop.value.name
+    }
+  } else if (param?.type === "Identifier") {
+    let reads = false
+    walk(handler.body, (n) => {
+      if (
+        n.type === "MemberExpression" &&
+        n.object.type === "Identifier" &&
+        n.object.name === param.name &&
+        n.property.name === "data"
+      ) {
+        reads = true
+        const outer = n.parent
+        if (outer?.type === "MemberExpression" && outer.object === n && !outer.computed) {
+          fields.add(outer.property.name)
+        }
+        if (outer?.type === "CallExpression" && outer.arguments.includes(n)) {
+          passedTo.add(src.slice(...range(outer.callee)))
+        }
+      }
+    })
+    if (!reads) return null
+  } else {
+    return null
+  }
+  if (dataName) {
+    walk(handler.body, (n) => {
+      if (n.type !== "Identifier" || n.name !== dataName) return
+      const p = n.parent
+      if (p?.type === "MemberExpression" && p.object === n && !p.computed) fields.add(p.property.name)
+      if (p?.type === "CallExpression" && p.arguments.includes(n)) {
+        passedTo.add(src.slice(...range(p.callee)))
+      }
+    })
+  }
+  return { fields: [...fields], passedTo: [...passedTo] }
+}
+
 const serverFnValidator = {
   meta: {
     type: "problem",
@@ -526,44 +793,47 @@ const serverFnValidator = {
         if (callee.type !== "MemberExpression" || callee.property.name !== "handler") return
         const links = chainOf(node)
         if (links[0]?.name !== "createServerFn") return
+        const fnName = boundName(node) ?? "this server function"
+        const parser = `parse${capitalise(boundName(node) ?? "server")}Input`
 
-        const validator = links.find(
-          (l) => l.name === "validator" || l.name === "inputValidator"
-        )
+        const validator = links.find((l) => l.name === "validator" || l.name === "inputValidator")
         if (validator) {
-          if (isIdentityFn(validator.call.arguments[0])) {
-            context.report({
-              node: validator.call.arguments[0],
-              message:
-                "This validator only casts its input. Parse `unknown` and check each field instead.",
-            })
-          }
+          const arg = validator.call.arguments[0]
+          if (!isIdentityFn(arg)) return
+          const annotation = arg.params[0].typeAnnotation
+          const typeText = annotation
+            ? context.sourceCode.getText().slice(...range(annotation.typeAnnotation))
+            : "its input type"
+          context.report({
+            node: arg,
+            message:
+              `The validator of \`${fnName}\` only casts to \`${typeText}\` and checks nothing, so any JSON a client sends reaches the handler. ` +
+              `Fix: replace it with a named function \`${parser}(input: unknown): ${typeText}\` that reads each field from \`input\`, ` +
+              "checks its type and allowed values (typeof, a list of allowed strings, Number.isInteger, Date.parse for timestamps), " +
+              "returns a safe default for anything invalid, and copies only known fields. Pass it as `.validator(" +
+              parser +
+              ")`. Do not cast, and do not disable this rule.",
+          })
           return
         }
 
         const handler = node.arguments[0]
-        if (!isFunction(handler) || handler.params.length === 0) return
-        const param = handler.params[0]
-        let readsData = false
-        if (param.type === "ObjectPattern") {
-          readsData = param.properties.some((p) => p.key?.name === "data")
-        } else if (param.type === "Identifier") {
-          walk(handler.body, (n) => {
-            if (
-              n.type === "MemberExpression" &&
-              n.object.type === "Identifier" &&
-              n.object.name === param.name &&
-              n.property.name === "data"
-            ) {
-              readsData = true
-            }
-          })
-        }
-        if (!readsData) return
+        if (!isFunction(handler)) return
+        const usage = dataUsage(context, handler)
+        if (!usage) return
+        const reads = usage.fields.length > 0 ? `the fields it reads (${usage.fields.join(", ")})` : "each field the handler needs"
+        const passed =
+          usage.passedTo.length > 0
+            ? ` \`data\` is passed to ${usage.passedTo.map((c) => `\`${c}\``).join(", ")}: return exactly that parameter type, and leave out fields the client must not control (ids of other users, server-only options, uncapped limits).`
+            : ""
         context.report({
           node: callee.property,
           message:
-            "This server function reads `data` without a validator, so it trusts network input. Add .validator(parse) with parse(input: unknown).",
+            `\`${fnName}\` reads \`data\` with no validator, so it trusts whatever JSON the client sends. ` +
+            `Fix: add \`.validator(${parser})\` before \`.handler(...)\`, and write \`function ${parser}(input: unknown)\` that checks ${reads} ` +
+            "with typeof / allowed-value checks, returns safe defaults for invalid values, and drops unknown keys." +
+            passed +
+            " Do not use `(d: T) => d` or `as`, and do not disable this rule.",
         })
       },
     }
@@ -648,7 +918,10 @@ const parallelLoaderAwaits = {
       context.report({
         node: first,
         message:
-          "These awaits do not depend on each other, so the loader waits for each in turn. Run them together with Promise.all.",
+          `These ${run.length} awaits in the loader do not use each other's results, but each one waits for the previous, so the route loads as slowly as their sum. ` +
+          (fixable
+            ? "Fix: run `vp lint --fix` (it merges them into one `await Promise.all([...])`)."
+            : "Fix: move any comments between them above the first await and use one `const` for all, then run `vp lint --fix`; or write `const [a, b] = await Promise.all([getA(), getB()])` by hand."),
         fix: fixable
           ? (fixer) => {
               const parts = run.flatMap((s) => flatParts(src, s.declarations[0]))
