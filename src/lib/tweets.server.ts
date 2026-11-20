@@ -8,7 +8,7 @@ import { getSqlClient } from "@/data/db"
 import { parseSearchQuery } from "./parse-search"
 import { SINCE_WINDOWS } from "./feed-filters"
 import { likedAtTimestamps, scanLikesPage } from "./like-sync"
-import type { SinceWindow } from "./feed-filters"
+import type { SinceWindow, SortOrder } from "./feed-filters"
 
 type LikeEntry = {
   entryId: string
@@ -360,8 +360,11 @@ export type TweetSearch = {
   query?: string
   author?: string
   tag?: string
-  /** "recent" sorts by real publish time; "liked" keeps the capture order. */
-  sort?: "recent" | "liked"
+  /**
+   * "liked" keeps the capture order (the default, also for searches),
+   * "recent" sorts by real publish time, "relevant" by search rank.
+   */
+  sort?: SortOrder
   /** Only tweets with photos or video. */
   media?: boolean
   /** Only tweets posted within this window, e.g. "30d". */
@@ -456,14 +459,17 @@ export async function getSavedTweetsFromDb(search: string | TweetSearch = "") {
   const resolved = resolveSearch(options)
   const query = resolved.query
   const limit = Math.min(options.limit ?? 5000, 5000)
+  // Search results follow the chosen order too: ranking by relevance alone
+  // tends to surface old, long tweets that repeat the term.
   const order =
     options.sort === "recent"
-      ? sql`posted_at DESC NULLS LAST, id DESC`
-      : sql`created_at DESC, id DESC`
+      ? sql`t.posted_at DESC NULLS LAST, t.id DESC`
+      : sql`t.created_at DESC, t.id DESC`
+  const byRelevance = options.sort === "relevant"
 
   if (!query) {
     const rows = await sql`
-      SELECT id FROM tweets
+      SELECT id FROM tweets t
       WHERE ${filterClause(sql, resolved)}
       ORDER BY ${order}
       LIMIT ${limit}
@@ -477,12 +483,14 @@ export async function getSavedTweetsFromDb(search: string | TweetSearch = "") {
   // know from search engines, and degrades gracefully on odd input.
   if (!embedding || embedding.length === 0) {
     const rows = await sql`
-      SELECT id FROM tweets
+      SELECT id FROM tweets t
       WHERE search_vector @@ websearch_to_tsquery('english', ${query})
         AND ${filterClause(sql, resolved)}
-      ORDER BY
-        ts_rank(search_vector, websearch_to_tsquery('english', ${query})) DESC,
-        created_at DESC
+      ORDER BY ${
+        byRelevance
+          ? sql`ts_rank(search_vector, websearch_to_tsquery('english', ${query})) DESC, t.created_at DESC`
+          : order
+      }
       LIMIT ${limit}
     `
     return rows.map((row) => row.id as string)
@@ -520,7 +528,7 @@ export async function getSavedTweetsFromDb(search: string | TweetSearch = "") {
     SELECT f.id
     FROM fused f
     JOIN tweets t ON t.id = f.id
-    ORDER BY f.score DESC, t.created_at DESC
+    ORDER BY ${byRelevance ? sql`f.score DESC, t.created_at DESC` : order}
     LIMIT ${limit}
   `
   return rows.map((row) => row.id as string)

@@ -4,7 +4,8 @@ import { format } from "date-fns"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { DatabaseIcon } from "@hugeicons/core-free-icons"
 import type { DatabaseStats } from "@/lib/tweets.server"
-import type { SinceWindow } from "@/lib/feed-filters"
+import { SORT_LABELS, effectiveSort, sortOptionsFor } from "@/lib/feed-filters"
+import type { SinceWindow, SortOrder } from "@/lib/feed-filters"
 import { parseSearchQuery, toggleSearchToken } from "@/lib/parse-search"
 import { fetchDatabaseStats } from "@/lib/tweets.functions"
 import { cn } from "@/lib/utils"
@@ -26,15 +27,11 @@ import {
 } from "@/components/ui/sidebar"
 
 export type FeedFilters = {
-  sort: "liked" | "recent"
+  sort: SortOrder
   media: boolean
   since?: SinceWindow
 }
 
-const SORT_OPTIONS = [
-  { value: "liked", label: "Liked order" },
-  { value: "recent", label: "Newest posts" },
-] as const
 
 const SINCE_OPTIONS = [
   { value: undefined, label: "Any time" },
@@ -84,6 +81,8 @@ export function SidebarLeft({
   const stats = useDatabaseStats()
   const { isMobile, setOpenMobile } = useSidebar()
   const parsed = React.useMemo(() => parseSearchQuery(query), [query])
+  const activeTags = React.useMemo(() => new Set(parsed.tags), [parsed])
+  const activeAuthors = React.useMemo(() => new Set(parsed.authors), [parsed])
 
   const toggleToken = (kind: "tag" | "author", value: string) => {
     onQueryChange(toggleSearchToken(query, kind, value))
@@ -140,13 +139,13 @@ export function SidebarLeft({
           )}
           <SidebarGroupContent className="flex flex-col gap-3 px-2 pt-1">
             <FilterRow label="Sort">
-              {SORT_OPTIONS.map((option) => (
+              {sortOptionsFor(parsed.query).map((value) => (
                 <Chip
-                  key={option.value}
-                  active={filters.sort === option.value}
-                  onClick={() => onFiltersChange({ sort: option.value })}
+                  key={value}
+                  active={effectiveSort(filters.sort, parsed.query) === value}
+                  onClick={() => onFiltersChange({ sort: value })}
                 >
-                  {option.label}
+                  {SORT_LABELS[value]}
                 </Chip>
               ))}
             </FilterRow>
@@ -179,7 +178,7 @@ export function SidebarLeft({
             key: item.tag,
             label: `#${item.tag}`,
             count: item.count,
-            active: parsed.tags.includes(item.tag.toLowerCase()),
+            active: activeTags.has(item.tag.toLowerCase()),
             onSelect: () => toggleToken("tag", item.tag),
           }))}
         />
@@ -191,7 +190,7 @@ export function SidebarLeft({
             label: item.authorName ?? `@${item.screenName}`,
             sublabel: `@${item.screenName}`,
             count: item.count,
-            active: parsed.authors.includes(item.screenName.toLowerCase()),
+            active: activeAuthors.has(item.screenName.toLowerCase()),
             onSelect: () => toggleToken("author", item.screenName),
           }))}
         />

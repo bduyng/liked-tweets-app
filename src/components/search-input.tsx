@@ -1,6 +1,7 @@
 import * as React from "react"
 
 import {
+  ArrowDown01Icon,
   Bookmark02Icon,
   Cancel01Icon,
   Clock01Icon,
@@ -11,6 +12,15 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react"
 
 import type { SearchHistoryEntry } from "@/lib/search-history"
+import type { SortOrder } from "@/lib/feed-filters"
+import { SORT_LABELS } from "@/lib/feed-filters"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import {
   InputGroup,
   InputGroupAddon,
@@ -22,6 +32,10 @@ interface SearchInputProps {
   value: string
   onChange: (value: string) => void
   resultCount?: number
+  /** Current order; the picker shows only while searching. */
+  sort?: SortOrder
+  sortOptions?: Array<SortOrder>
+  onSortChange?: (sort: SortOrder) => void
   className?: string
   pinned?: Array<SearchHistoryEntry>
   recent?: Array<SearchHistoryEntry>
@@ -35,6 +49,9 @@ export function SearchInput({
   value,
   onChange,
   resultCount,
+  sort,
+  sortOptions = [],
+  onSortChange,
   className,
   pinned = [],
   recent = [],
@@ -96,6 +113,35 @@ export function SearchInput({
         {resultCount !== undefined && (
           <InputGroupAddon align="inline-end">
             {resultCount} results
+            {/* Sorting lives in the sidebar too, but that is often closed
+                while searching; keep the choice next to the results. */}
+            {value.trim() && sort && onSortChange && sortOptions.length > 1 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  className="-mr-1 flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-medium text-foreground hover:bg-muted"
+                  aria-label="Sort results"
+                >
+                  {SORT_LABELS[sort]}
+                  <HugeiconsIcon
+                    icon={ArrowDown01Icon}
+                    strokeWidth={2}
+                    className="size-3.5"
+                  />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuRadioGroup
+                    value={sort}
+                    onValueChange={(next) => onSortChange(next as SortOrder)}
+                  >
+                    {sortOptions.map((option) => (
+                      <DropdownMenuRadioItem key={option} value={option}>
+                        {SORT_LABELS[option]}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </InputGroupAddon>
         )}
       </InputGroup>

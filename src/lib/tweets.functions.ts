@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start"
 
-import { parseSinceWindow } from "./feed-filters"
+import { parseSinceWindow, parseSortOrder } from "./feed-filters"
 import {
   getDatabaseStats,
   getLatestLikedAt,
@@ -29,7 +29,7 @@ function parseSearchOptions(input: unknown): SearchOptions {
     query: optionalString(raw.query),
     author: optionalString(raw.author),
     tag: optionalString(raw.tag),
-    sort: raw.sort === "recent" ? "recent" : "liked",
+    sort: parseSortOrder(raw.sort),
     media: raw.media === true ? true : undefined,
     since: parseSinceWindow(raw.since),
     limit:

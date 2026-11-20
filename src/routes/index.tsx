@@ -35,7 +35,13 @@ import {
   fetchSavedTweetIds,
   refreshTweets,
 } from "@/lib/tweets.functions"
-import { parseSinceWindow } from "@/lib/feed-filters"
+import {
+  effectiveSort,
+  parseSinceWindow,
+  parseSortOrder,
+  sortOptionsFor,
+} from "@/lib/feed-filters"
+import { parseSearchQuery } from "@/lib/parse-search"
 import { cn } from "@/lib/utils"
 
 // data
@@ -48,7 +54,7 @@ export const Route = createFileRoute("/")({
       // linkable; the input UI still only drives `q` for now.
       author: (search.author as string) || undefined,
       tag: (search.tag as string) || undefined,
-      sort: search.sort === "recent" ? ("recent" as const) : ("liked" as const),
+      sort: parseSortOrder(search.sort),
       // The router JSON-parses params, so `?media=1` arrives as a number.
       media: [true, 1, "1", "true"].includes(search.media as never)
         ? true
@@ -245,6 +251,10 @@ function RouteComponent() {
     [navigate]
   )
 
+  // Free text of the search, without #tag / @author tokens; relevance
+  // ranking needs it.
+  const searchText = React.useMemo(() => parseSearchQuery(q).query, [q])
+
   const hasActiveSearch =
     q.trim() !== "" ||
     filters.sort !== "liked" ||
@@ -288,6 +298,9 @@ function RouteComponent() {
             value={q}
             onChange={setQ}
             resultCount={savedTweetIds.length}
+            sort={effectiveSort(filters.sort, searchText)}
+            sortOptions={sortOptionsFor(searchText)}
+            onSortChange={(sort) => handleFiltersChange({ sort })}
             pinned={pinned}
             recent={recent}
             onSaveSearch={saveSearch}
