@@ -8,7 +8,6 @@ import { createFileRoute, useRouter } from "@tanstack/react-router"
 import { parseAsString, useQueryState } from "nuqs"
 import * as React from "react"
 import { getServerlessDriverData } from "../data/db"
-import type { TweetListHandle } from "@/components/tweet-list"
 import type { FeedFilters } from "@/components/sidebar-left"
 import { SearchInput } from "@/components/search-input"
 import { SidebarLeft } from "@/components/sidebar-left"
@@ -29,7 +28,10 @@ import {
   SidebarProvider,
   useSidebar,
 } from "@/components/ui/sidebar"
+import { useFeedScroll } from "@/hooks/use-feed-scroll"
+import { usePolling } from "@/hooks/use-polling"
 import { useSearchHistory } from "@/hooks/use-search-history"
+import { useSettledValue } from "@/hooks/use-settled-value"
 import {
   fetchLatestLikedAt,
   fetchSavedTweetIds,
@@ -117,115 +119,44 @@ function RouteComponent() {
   )
 
   // Typing is the search action here (results update live), so persist the
-  // settled term instead of requiring Enter. The timeout also keeps prefix
+  // settled term instead of requiring Enter. The delay also keeps prefix
   // steps out of the history while the reader is still typing.
-  const saveSearchEvent = React.useEffectEvent(saveSearch)
-  React.useEffect(() => {
-    const query = q.trim()
-    if (query.length < 2) return
+  useSettledValue(q, 1500, (settled) => {
+    const query = settled.trim()
+    if (query.length >= 2) void saveSearch(query)
+  })
 
-    const timeout = setTimeout(() => {
-      void saveSearchEvent(query)
-    }, 1500)
-
-    return () => clearTimeout(timeout)
-  }, [q])
-
-  const [newTweetIds, setNewTweetIds] = React.useState<Array<string>>([])
-  const [isRefreshing, setIsRefreshing] = React.useState(false)
-  const isRefreshingRef = React.useRef(false)
-
-  const tweetListRef = React.useRef<TweetListHandle>(null)
-  // Survives unmount so returning to the feed restores the reader's place
-  // instead of snapping them back to the top.
-  const scrollOffsetRef = React.useRef(0)
-  const didMountRef = React.useRef(false)
-
-  const handleScrollOffsetChange = React.useCallback((offset: number) => {
-    scrollOffsetRef.current = offset
-  }, [])
-
-  // A new query is a new result set — start it at the top and reset the
-  // snapshot so the old offset is not restored onto unrelated content.
-  // Skipped on the first run: that is the restore path, not a new query.
-  React.useEffect(() => {
-    if (!didMountRef.current) {
-      didMountRef.current = true
-      return
-    }
-    scrollOffsetRef.current = 0
-    tweetListRef.current?.scrollToTop()
-  }, [q])
+  const feedScroll = useFeedScroll({ query: q, tweetIds: savedTweetIds })
 
   // Newest like this tab already shows. A refresh asks for likes after it,
   // so likes pulled in by another tab's sync still reach this one. Moves
   // forward when the loader reloads (the chip click) and never backward.
-  const seenUpToRef = React.useRef<string | null>(latestLikedAt)
-  React.useEffect(() => {
-    if (
-      latestLikedAt &&
-      (!seenUpToRef.current || latestLikedAt > seenUpToRef.current)
-    ) {
-      seenUpToRef.current = latestLikedAt
+  const [seenUpTo, setSeenUpTo] = React.useState<string | null>(latestLikedAt)
+  if (latestLikedAt && (!seenUpTo || latestLikedAt > seenUpTo)) {
+    setSeenUpTo(latestLikedAt)
+  }
+
+  const [newTweetIds, setNewTweetIds] = React.useState<Array<string>>([])
+
+  usePolling(async () => {
+    try {
+      const { ids } = await refreshTweets({ data: { since: seenUpTo } })
+      // `ids` is everything after the mark, so it replaces rather than
+      // adds to the list: the count stays exact across repeated polls.
+      setNewTweetIds(ids)
+    } catch (error) {
+      console.error(
+        "Failed to refresh tweets:",
+        error instanceof Error ? error.message : error
+      )
     }
-  }, [latestLikedAt])
-
-  // Update ref whenever state changes
-  React.useEffect(() => {
-    isRefreshingRef.current = isRefreshing
-  }, [isRefreshing])
-
-  // Trigger refresh on mount and repeat every 1m
-  React.useEffect(() => {
-    const checkForNewTweets = async () => {
-      // Use ref to check if already refreshing to avoid interval overlap
-      if (isRefreshingRef.current) return
-
-      setIsRefreshing(true)
-      try {
-        const { ids } = await refreshTweets({
-          data: { since: seenUpToRef.current },
-        })
-        // `ids` is everything after the mark, so it replaces rather than
-        // adds to the list: the count stays exact across repeated polls.
-        setNewTweetIds(ids)
-      } catch (error) {
-        console.error(
-          "Failed to refresh tweets:",
-          error instanceof Error ? error.message : error
-        )
-      } finally {
-        setIsRefreshing(false)
-      }
-    }
-
-    void checkForNewTweets()
-    const interval = setInterval(checkForNewTweets, 60 * 1000)
-    return () => clearInterval(interval)
-  }, [])
-
-  // Set while a refresh is in flight. The jump to the top has to wait for
-  // the new ids: the list anchors on the current first row when rows are
-  // prepended, so scrolling first would leave the reader below the new ones.
-  const scrollToTopOnLoadRef = React.useRef(false)
+  }, 60 * 1000)
 
   const handleRefreshClick = async () => {
     setNewTweetIds([])
-    scrollToTopOnLoadRef.current = true
-    tweetListRef.current?.scrollToTop()
+    feedScroll.scrollToTopAfterReload()
     await router.invalidate()
   }
-
-  React.useEffect(() => {
-    if (!scrollToTopOnLoadRef.current) return
-    scrollToTopOnLoadRef.current = false
-    // One frame for the list to lay out the prepended rows.
-    const frame = requestAnimationFrame(() => {
-      scrollOffsetRef.current = 0
-      tweetListRef.current?.scrollToTop()
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [savedTweetIds])
 
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
@@ -338,10 +269,10 @@ function RouteComponent() {
           />
         ) : (
           <TweetList
-            ref={tweetListRef}
+            ref={feedScroll.listRef}
             tweetIds={savedTweetIds}
-            initialOffset={scrollOffsetRef.current}
-            onScrollOffsetChange={handleScrollOffsetChange}
+            initialOffset={feedScroll.initialOffset}
+            onScrollOffsetChange={feedScroll.onScrollOffsetChange}
           />
         )}
       </RightPanelLayout>

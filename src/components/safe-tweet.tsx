@@ -2,6 +2,7 @@
 
 import * as React from "react"
 
+import { useResolvedPromise } from "@/hooks/use-resolved-promise"
 import type { SafeTweetProps } from "@/components/safe-tweet.types"
 import type { TwitterComponents } from "react-tweet"
 
@@ -13,10 +14,15 @@ type ImplComponent = React.ComponentType<
 // Previously each mounted row ran its own dynamic import, so a row scrolling
 // back into view remounted, re-imported, and re-fetched — which is what made
 // the feed lurch as the reader scrolled upward.
-const implPromise: Promise<ImplComponent> =
-  import("@/components/safe-tweet-impl").then(
-    (mod) => mod.SafeTweetImpl as ImplComponent
-  )
+// A failed chunk load would otherwise leave every row stuck on its skeleton
+// forever, with no signal in the console.
+const implPromise: Promise<ImplComponent | null> =
+  import("@/components/safe-tweet-impl")
+    .then((mod) => mod.SafeTweetImpl as ImplComponent)
+    .catch((error: unknown) => {
+      console.error("Failed to load tweet renderer", error)
+      return null
+    })
 
 /**
  * Placeholder shaped like a real tweet.
@@ -45,23 +51,7 @@ function TweetSkeletonFallback() {
 }
 
 export function SafeTweet(props: SafeTweetProps) {
-  const [Impl, setImpl] = React.useState<ImplComponent | null>(null)
-
-  React.useEffect(() => {
-    let active = true
-    void implPromise
-      .then((mod) => {
-        if (active) setImpl(() => mod)
-      })
-      .catch((error: unknown) => {
-        // A failed chunk load would otherwise leave every row stuck on its
-        // skeleton forever, with no signal in the console.
-        console.error("Failed to load tweet renderer", error)
-      })
-    return () => {
-      active = false
-    }
-  }, [])
+  const Impl = useResolvedPromise(implPromise)
 
   const fallback = props.fallback ?? <TweetSkeletonFallback />
 
