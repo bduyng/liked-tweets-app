@@ -22,7 +22,9 @@ export const SORT_ORDERS = ["liked", "recent", "relevant"] as const
 export type SortOrder = (typeof SORT_ORDERS)[number]
 
 export function parseSortOrder(value: unknown): SortOrder {
-  return SORT_ORDERS.includes(value as SortOrder) ? (value as SortOrder) : "liked"
+  return SORT_ORDERS.includes(value as SortOrder)
+    ? (value as SortOrder)
+    : "liked"
 }
 
 export const SORT_LABELS: Record<SortOrder, string> = {

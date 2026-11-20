@@ -34,7 +34,11 @@ describe("scanLikesPage", () => {
   it("carries a partial streak across pages", () => {
     const first = scanLikesPage(["n1", "a", "b"], known(["a", "b", "c"]))
     expect(first).toEqual({ newIds: ["n1"], caughtUp: false, streak: 2 })
-    const second = scanLikesPage(["c", "x"], known(["a", "b", "c"]), first.streak)
+    const second = scanLikesPage(
+      ["c", "x"],
+      known(["a", "b", "c"]),
+      first.streak
+    )
     expect(second).toEqual({ newIds: [], caughtUp: true, streak: 3 })
   })
 })

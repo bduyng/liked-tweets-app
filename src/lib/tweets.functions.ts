@@ -33,7 +33,9 @@ function parseSearchOptions(input: unknown): SearchOptions {
     media: raw.media === true ? true : undefined,
     since: parseSinceWindow(raw.since),
     limit:
-      typeof raw.limit === "number" && Number.isInteger(raw.limit) && raw.limit > 0
+      typeof raw.limit === "number" &&
+      Number.isInteger(raw.limit) &&
+      raw.limit > 0
         ? raw.limit
         : undefined,
   }
