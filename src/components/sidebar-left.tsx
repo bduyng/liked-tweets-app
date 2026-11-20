@@ -32,7 +32,6 @@ export type FeedFilters = {
   since?: SinceWindow
 }
 
-
 const SINCE_OPTIONS = [
   { value: undefined, label: "Any time" },
   { value: "7d", label: "7 days" },
@@ -125,7 +124,7 @@ export function SidebarLeft({
           {filtersActive && (
             <SidebarGroupAction
               title="Reset filters"
-              className="top-3.5 aspect-auto h-5 w-auto px-1.5 text-xs text-sidebar-foreground/70"
+              className="top-3.5 aspect-auto h-5 w-auto px-1.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
               onClick={() =>
                 onFiltersChange({
                   sort: "liked",

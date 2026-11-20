@@ -64,6 +64,7 @@ export function SearchInput({
   const inputRef = React.useRef<HTMLInputElement>(null)
 
   const hasHistory = pinned.length > 0 || recent.length > 0
+  const isSearching = value.trim() !== ""
 
   const close = () => setOpen(false)
 
@@ -108,39 +109,29 @@ export function SearchInput({
           }}
         />
         <InputGroupAddon>
-          <HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+          {isSearching ? (
+            <ClearSearchButton
+              onClear={() => {
+                onChange("")
+                close()
+                inputRef.current?.blur()
+              }}
+            />
+          ) : (
+            <HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+          )}
         </InputGroupAddon>
         {resultCount !== undefined && (
           <InputGroupAddon align="inline-end">
-            {resultCount} results
+            <ResultCount count={resultCount} highlight={isSearching} />
             {/* Sorting lives in the sidebar too, but that is often closed
                 while searching; keep the choice next to the results. */}
-            {value.trim() && sort && onSortChange && sortOptions.length > 1 && (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  className="-mr-1 flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-medium text-foreground hover:bg-muted"
-                  aria-label="Sort results"
-                >
-                  {SORT_LABELS[sort]}
-                  <HugeiconsIcon
-                    icon={ArrowDown01Icon}
-                    strokeWidth={2}
-                    className="size-3.5"
-                  />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuRadioGroup
-                    value={sort}
-                    onValueChange={(next) => onSortChange(next as SortOrder)}
-                  >
-                    {sortOptions.map((option) => (
-                      <DropdownMenuRadioItem key={option} value={option}>
-                        {SORT_LABELS[option]}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
+            {isSearching && sort && onSortChange && sortOptions.length > 1 && (
+              <SortPicker
+                sort={sort}
+                options={sortOptions}
+                onChange={onSortChange}
+              />
             )}
           </InputGroupAddon>
         )}
@@ -294,5 +285,88 @@ function HistoryRow({
         </button>
       )}
     </div>
+  )
+}
+
+/**
+ * Stands in for the magnifier while results are showing: one click clears
+ * the keywords and returns to the feed. Red, since it discards the search.
+ */
+function ClearSearchButton({ onClear }: { onClear: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label="Clear search"
+      title="Clear search"
+      className="-ml-1 flex size-6 items-center justify-center rounded-full bg-destructive/10 text-destructive transition-colors hover:bg-destructive hover:text-white"
+      onClick={onClear}
+    >
+      <HugeiconsIcon
+        icon={Cancel01Icon}
+        strokeWidth={2.5}
+        className="size-3.5"
+      />
+    </button>
+  )
+}
+
+/** Green when a search found something, amber when it found nothing. */
+function ResultCount({
+  count,
+  highlight,
+}: {
+  count: number
+  highlight: boolean
+}) {
+  return (
+    <span
+      className={cn(
+        "rounded-full px-2 py-0.5 tabular-nums",
+        highlight &&
+          (count > 0
+            ? "bg-success/10 font-medium text-success"
+            : "bg-warning/15 font-medium text-warning")
+      )}
+    >
+      {count} {count === 1 ? "result" : "results"}
+    </span>
+  )
+}
+
+function SortPicker({
+  sort,
+  options,
+  onChange,
+}: {
+  sort: SortOrder
+  options: Array<SortOrder>
+  onChange: (sort: SortOrder) => void
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className="-mr-1 flex items-center gap-0.5 rounded-full bg-info/10 px-2 py-0.5 font-medium text-info transition-colors hover:bg-info/20"
+        aria-label="Sort results"
+      >
+        {SORT_LABELS[sort]}
+        <HugeiconsIcon
+          icon={ArrowDown01Icon}
+          strokeWidth={2}
+          className="size-3.5"
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuRadioGroup
+          value={sort}
+          onValueChange={(next) => onChange(next as SortOrder)}
+        >
+          {options.map((option) => (
+            <DropdownMenuRadioItem key={option} value={option}>
+              {SORT_LABELS[option]}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
