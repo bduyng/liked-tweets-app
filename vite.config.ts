@@ -15,7 +15,7 @@ const config = defineConfig(({ command }) => ({
       "./lint/react-autofix.js",
       { name: "vite-plus", specifier: "vite-plus/oxlint-plugin" },
     ],
-    rules: {
+    rules: { "react-autofix/no-effect-in-component": "error", "react-autofix/no-timer-in-component": "error", "react-autofix/no-server-import-in-client": "error", "react-autofix/no-time-in-render": "error",
       "react-autofix/no-random-in-render": "error",
       "react-autofix/effect-event-for-listeners": "error",
       "react-autofix/legend-list-recycle-items": "error",

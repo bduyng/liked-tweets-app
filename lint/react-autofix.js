@@ -258,7 +258,7 @@ const noRandomInRender = {
             message:
               "Math.random() runs during render, so the server HTML and the client's first render get different values (hydration mismatch). " +
               "Fix: derive the value from `const id = React.useId()` (hash its characters to a number), " +
-              "or keep a fixed initial value and randomise it in useEffect, which runs on the client only.",
+              "or use a fixed value (a skeleton does not need a random width).",
           })
           return
         }
@@ -280,7 +280,7 @@ const noRandomInRender = {
         const message =
           `Math.random() inside this ${hook} initialiser runs during render, so server and client get different values (hydration mismatch). ` +
           (hook === "useState"
-            ? "Fix: if the value never changes, drop the setter and run `vp lint --fix` (it rewrites to useMemo over React.useId()); if it must change later, start from a fixed value and randomise in useEffect."
+            ? "Fix: if the value never changes, drop the setter and run `vp lint --fix` (it rewrites to useMemo over React.useId()); if it must change later, start from a fixed value and set a random one in the event handler that changes it."
             : "Fix: run `vp lint --fix` (it derives the value from React.useId()).")
         const declarator = hookCall.parent
         const statement = declarator?.parent
@@ -947,6 +947,493 @@ const parallelLoaderAwaits = {
 }
 
 // ---------------------------------------------------------------------------
+// Shared helpers for the report-only component rules below
+// ---------------------------------------------------------------------------
+
+/** Vendored shadcn (components/ui/) and test files are not ours to police. */
+const isExemptFile = (filename) =>
+  /[\\/]components[\\/]ui[\\/]/.test(filename) ||
+  /\.(test|spec)\.[cm]?[jt]sx?$/.test(filename) ||
+  /[\\/]__tests__[\\/]/.test(filename)
+
+/** Route options whose function value is a component. */
+const COMPONENT_KEYS = new Set([
+  "component",
+  "pendingComponent",
+  "errorComponent",
+  "notFoundComponent",
+  "shellComponent",
+])
+
+/**
+ * Name a function is bound to, looking through wrapper calls:
+ * `const Foo = memo(forwardRef((props, ref) => ...))` -> "Foo".
+ */
+function ownerName(fn) {
+  if (fn.id?.name) return fn.id.name
+  let child = fn
+  let p = fn.parent
+  while (p?.type === "CallExpression" && p.arguments.includes(child)) {
+    child = p
+    p = p.parent
+  }
+  if (p?.type === "VariableDeclarator" && p.id.type === "Identifier") return p.id.name
+  if (p?.type === "AssignmentExpression" && p.left.type === "Identifier") return p.left.name
+  if (p?.type === "Property" && !p.computed && COMPONENT_KEYS.has(p.key?.name)) return "Component"
+  return null
+}
+
+/** "component", "hook" or null. */
+function functionKind(fn) {
+  const name = ownerName(fn)
+  if (typeof name !== "string") return null
+  if (/^use(?:[A-Z0-9]|$)/.test(name)) return "hook"
+  if (isComponentName(name)) return "component"
+  return null
+}
+
+function nearestFunction(node) {
+  for (let p = node.parent; p; p = p.parent) if (isFunction(p)) return p
+  return null
+}
+
+/** Closest enclosing component or hook: { fn, kind } or null. */
+function owningComponentOrHook(node) {
+  for (let p = node.parent; p; p = p.parent) {
+    if (!isFunction(p)) continue
+    const kind = functionKind(p)
+    if (kind) return { fn: p, kind }
+  }
+  return null
+}
+
+const displayName = (fn) => {
+  const name = ownerName(fn)
+  return name && name !== "Component" ? `\`${name}\`` : "this route component"
+}
+
+/** `foo()` / `window.foo()` / `globalThis.foo()` -> "foo". */
+function globalCallName(call) {
+  const callee = call.callee
+  if (callee.type === "Identifier") return callee.name
+  if (
+    callee.type === "MemberExpression" &&
+    !callee.computed &&
+    callee.object.type === "Identifier" &&
+    (callee.object.name === "window" || callee.object.name === "globalThis" || callee.object.name === "self")
+  ) {
+    return callee.property.name
+  }
+  return null
+}
+
+// ---------------------------------------------------------------------------
+// Rule: no-effect-in-component (report only)
+// ---------------------------------------------------------------------------
+
+const COMPONENT_EFFECTS = new Set(["useEffect", "useLayoutEffect"])
+
+const noEffectInComponent = {
+  meta: {
+    type: "suggestion",
+    docs: {
+      description:
+        "useEffect/useLayoutEffect directly in a component. Derive during render, use the event handler, the loader or a key; wrap real external-system syncing in a named hook in src/hooks.",
+    },
+  },
+  create(context) {
+    if (isExemptFile(context.filename)) return {}
+    return {
+      CallExpression(node) {
+        const name = hookName(node)
+        if (!COMPONENT_EFFECTS.has(name)) return
+        if (node.callee.type === "MemberExpression" && node.callee.object.name !== "React") return
+        const fn = nearestFunction(node)
+        if (!fn || functionKind(fn) !== "component") return
+
+        const src = context.sourceCode.getText()
+        const deps = node.arguments[1]
+        const when =
+          deps?.type === "ArrayExpression"
+            ? deps.elements.length === 0
+              ? "with no dependencies (runs once after mount)"
+              : `with dependencies [${deps.elements.map((e) => (e ? src.slice(...range(e)) : "")).join(", ")}]`
+            : "with no dependency array (runs after every render)"
+        context.report({
+          node: node.callee,
+          message:
+            `\`${name}\` ${when} inside component ${displayName(fn)}. ` +
+            "An effect in a component runs after paint and on the client only, so state synced there renders twice, flickers and races; it is almost never the right tool. " +
+            "Fix, in this order: (1) if it computes a value from props or state, derive it during render (useMemo if expensive) and delete the effect and its state; " +
+            "(2) if it reacts to something the user did, do it in that event handler; " +
+            "(3) if it loads data, load it in the route `loader` or a query; " +
+            "(4) if it resets state when a prop changes, render the component with `key={thatProp}`; " +
+            "(5) only if it really synchronises with an external system (subscription, DOM/browser API, storage, timer), " +
+            "move it into a named hook in `src/hooks/use-<what-it-syncs>.ts` (e.g. `useMediaQuery`, `useScrollRestore`) and call that hook here.",
+        })
+      },
+    }
+  },
+}
+
+// ---------------------------------------------------------------------------
+// Rule: no-timer-in-component (report only)
+// ---------------------------------------------------------------------------
+
+const TIMERS = new Set([
+  "setTimeout",
+  "setInterval",
+  "requestAnimationFrame",
+  "requestIdleCallback",
+  "queueMicrotask",
+])
+
+const noTimerInComponent = {
+  meta: {
+    type: "suggestion",
+    docs: {
+      description:
+        "Timers (setTimeout, requestAnimationFrame, ...) inside a component usually hide an ordering problem. Fix the cause, or use a named hook from src/hooks when the delay is the feature.",
+    },
+  },
+  create(context) {
+    if (isExemptFile(context.filename)) return {}
+    return {
+      CallExpression(node) {
+        const name = globalCallName(node)
+        if (!TIMERS.has(name)) return
+        const owner = owningComponentOrHook(node)
+        if (owner?.kind !== "component") return
+        context.report({
+          node: node.callee,
+          message:
+            `\`${name}\` inside component ${displayName(owner.fn)}. ` +
+            "A timer in a component usually hides an ordering problem (state not ready yet, layout not measured, data not loaded) and makes the result depend on timing, so it breaks on slower devices. " +
+            "Fix: remove the delay and fix the cause: derive the value during render, await the promise that makes the state ready, or run the code in the callback that signals readiness (onLoad, a ref callback, the list's own event). " +
+            "If the delay is the feature (debounce, polling, measuring after paint), call a named hook from src/hooks instead, e.g. `useDebouncedValue(value, ms)`, `useInterval(fn, ms)` or `useAfterPaint(fn)`, " +
+            "writing it in `src/hooks/use-<name>.ts` if it does not exist yet.",
+        })
+      },
+    }
+  },
+}
+
+// ---------------------------------------------------------------------------
+// Rule: no-server-import-in-client (report only)
+//
+// Start's compiler strips createServerFn(...).handler(fn), createServerOnlyFn(fn),
+// createIsomorphicFn().server(fn) and createMiddleware().server(fn) from the
+// client bundle, so a `.server` import used only inside those is safe.
+// Everything else, route loaders included, also runs in the browser.
+// ---------------------------------------------------------------------------
+
+const SERVER_MODULE = /\.server(?:\.[cm]?[jt]sx?)?$/
+
+function isServerOnlyFile(filename) {
+  const base = filename.split(/[\\/]/).pop()
+  return (
+    /\.server\./.test(base) ||
+    /\.functions\./.test(base) ||
+    /^server\.[cm]?[jt]sx?$/.test(base) ||
+    /[\\/]routes[\\/]api[\\/]/.test(filename)
+  )
+}
+
+/** Is `fn` a callback the Start compiler removes from the client bundle? */
+function isServerOnlyCallback(fn) {
+  const call = fn.parent
+  if (call?.type !== "CallExpression" || !call.arguments.includes(fn)) return false
+  const callee = call.callee
+  if (callee.type === "Identifier") return callee.name === "createServerOnlyFn"
+  if (callee.type !== "MemberExpression" || callee.computed) return false
+  const root = chainOf(call)[0]?.name
+  const method = callee.property.name
+  if (method === "handler") return root === "createServerFn"
+  if (method === "server") return root === "createIsomorphicFn" || root === "createMiddleware"
+  return false
+}
+
+const TYPE_CONTEXT = new Set([
+  "TSTypeAnnotation",
+  "TSTypeReference",
+  "TSTypeQuery",
+  "TSTypeAliasDeclaration",
+  "TSInterfaceDeclaration",
+  "TSTypeParameterInstantiation",
+])
+
+/** Where a reference runs: null when server-only, else a short description. */
+function clientUse(id) {
+  let where = null
+  for (let p = id.parent; p; p = p.parent) {
+    if (TYPE_CONTEXT.has(p.type)) return null
+    if (isFunction(p) && isServerOnlyCallback(p)) return null
+    if (!where && p.type === "Property" && !p.computed && p.key?.name === "loader") {
+      where = "a route `loader` (loaders also run in the browser on client navigation)"
+    }
+  }
+  return where ?? "code that is bundled for the browser"
+}
+
+const noServerImportInClient = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "A `.server` module imported into a file bundled for the client. Use it only inside createServerFn handlers, ideally in a *.functions.ts file.",
+    },
+  },
+  create(context) {
+    const filename = context.filename
+    if (isExemptFile(filename) || isServerOnlyFile(filename)) return {}
+
+    const fix =
+      "Fix: move the call into a `createServerFn(...).handler(...)` in a `*.functions.ts` file (e.g. `src/lib/<module>.functions.ts`, which may import the `.server` module) and call that server function from here instead. " +
+      "For types only, use `import type`."
+
+    function checkImport(node) {
+      if (node.importKind === "type" || node.exportKind === "type") return
+      const source = node.source?.value
+      if (typeof source !== "string" || !SERVER_MODULE.test(source)) return
+
+      if (node.type !== "ImportDeclaration") {
+        context.report({
+          node,
+          message: `This file re-exports "${source}", which pulls server-only code into the client bundle (and can leak secrets or crash on Node-only APIs). ${fix}`,
+        })
+        return
+      }
+      const specs = node.specifiers.filter((s) => s.importKind !== "type")
+      if (node.specifiers.length > 0 && specs.length === 0) return
+      if (specs.length === 0) {
+        context.report({
+          node,
+          message: `This side-effect import of "${source}" runs a server-only module in the client bundle (and can leak secrets or crash on Node-only APIs). ${fix}`,
+        })
+        return
+      }
+
+      const locals = new Map(specs.map((s) => [s.local.name, s]))
+      const leaks = new Map()
+      walk(context.sourceCode.ast, (n) => {
+        if (n === node) return false
+        if (n.type !== "Identifier" && n.type !== "JSXIdentifier") return
+        if (!locals.has(n.name)) return
+        const p = n.parent
+        if (p?.type === "MemberExpression" && p.property === n && !p.computed) return
+        if (p?.type === "Property" && p.key === n && !p.computed && !p.shorthand) return
+        if (p?.type === "JSXAttribute" || p?.type === "JSXMemberExpression" && p.property === n) return
+        const where = clientUse(n)
+        if (where && !leaks.has(n.name)) leaks.set(n.name, { where, line: n.loc?.start.line })
+      })
+      if (leaks.size === 0) return
+      const list = [...leaks]
+        .map(([name, { where, line }]) => `\`${name}\` in ${where}${line ? ` (line ${line})` : ""}`)
+        .join("; ")
+      context.report({
+        node,
+        message:
+          `"${source}" is server-only, but this file is bundled for the client and uses ${list}. ` +
+          "Only code inside `createServerFn(...).handler(...)` / `createServerOnlyFn(...)` is stripped from the browser bundle, so this ships database or secret-reading code to the client (Start's import protection fails the build). " +
+          fix,
+      })
+    }
+
+    return {
+      ImportDeclaration: checkImport,
+      ExportNamedDeclaration: checkImport,
+      ExportAllDeclaration: checkImport,
+      ImportExpression(node) {
+        const source = node.source
+        const value = source?.type === "Literal" ? source.value : null
+        if (typeof value !== "string" || !SERVER_MODULE.test(value)) return
+        if (!clientUse(node)) return
+        context.report({
+          node,
+          message: `\`import("${value}")\` loads a server-only module from code that runs in the browser. ${fix}`,
+        })
+      },
+    }
+  },
+}
+
+// ---------------------------------------------------------------------------
+// Rule: no-time-in-render (report only)
+//
+// "During render" is approximated as: the component (or custom hook) body,
+// plus functions it runs synchronously while rendering: useState/useMemo/
+// useReducer initialisers, IIFEs, and array callbacks (.map, .filter, ...).
+// Any other nested function (effects, handlers, callbacks passed as props,
+// helpers defined in the body) is assumed not to run during render.
+// ---------------------------------------------------------------------------
+
+const RENDER_INITIALISERS = new Set(["useState", "useMemo", "useReducer"])
+const ARRAY_CALLBACKS = new Set([
+  "map", "flatMap", "filter", "reduce", "reduceRight", "forEach", "find", "findIndex",
+  "findLast", "findLastIndex", "some", "every", "sort", "toSorted", "from",
+])
+
+/** Does `fn` run synchronously during the render of its parent? */
+function runsDuringRender(fn) {
+  const call = fn.parent
+  if (call?.type !== "CallExpression") return false
+  if (call.callee === fn) return true
+  if (!call.arguments.includes(fn)) return false
+  const name = hookName(call)
+  if (RENDER_INITIALISERS.has(name)) return true
+  return call.callee.type === "MemberExpression" && ARRAY_CALLBACKS.has(name)
+}
+
+/** The component/hook whose render evaluates `node`, or null. */
+function renderOwner(node) {
+  for (let p = node.parent; p; p = p.parent) {
+    if (!isFunction(p)) continue
+    const kind = functionKind(p)
+    if (kind) return { fn: p, kind }
+    if (!runsDuringRender(p)) return null
+  }
+  return null
+}
+
+/** Module-level `const NAME = <literal or object>` for resolving options. */
+function moduleConst(program, name) {
+  for (const stmt of program.body) {
+    const decl = stmt.type === "ExportNamedDeclaration" ? stmt.declaration : stmt
+    if (decl?.type !== "VariableDeclaration" || decl.kind !== "const") continue
+    for (const d of decl.declarations) {
+      if (d.id.type === "Identifier" && d.id.name === name) {
+        let init = d.init
+        while (init?.type === "TSAsExpression" || init?.type === "TSSatisfiesExpression") init = init.expression
+        return init
+      }
+    }
+  }
+  return null
+}
+
+function resolveConst(context, node) {
+  if (node?.type === "Identifier") return moduleConst(context.sourceCode.ast, node.name) ?? node
+  return node
+}
+
+const isLocaleString = (context, node) => {
+  const n = resolveConst(context, node)
+  return (
+    (n?.type === "Literal" && typeof n.value === "string") ||
+    (n?.type === "TemplateLiteral" && n.expressions.length === 0) ||
+    (n?.type === "ArrayExpression" && n.elements.length > 0 && n.elements.every((e) => isLocaleString(context, e)))
+  )
+}
+
+const hasTimeZone = (context, node) => {
+  const n = resolveConst(context, node)
+  return (
+    n?.type === "ObjectExpression" &&
+    n.properties.some((p) => p.type === "Property" && (p.key?.name ?? p.key?.value) === "timeZone")
+  )
+}
+
+/** Does the receiver of `.toLocaleString()` look like a Date (vs a number)? */
+function looksLikeDate(node) {
+  if (node.type === "NewExpression" && node.callee.name === "Date") return true
+  if (node.type === "CallExpression") return looksLikeDate(node.callee)
+  const name =
+    node.type === "Identifier" ? node.name
+      : node.type === "MemberExpression" && !node.computed ? node.property.name
+        : null
+  return typeof name === "string" && /date|time|day|when|^at$|At$|moment/i.test(name)
+}
+
+const noTimeInRender = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "The current time, or locale/timezone-dependent formatting, during render differs between the SSR server and the browser, so hydration mismatches.",
+    },
+  },
+  create(context) {
+    if (isExemptFile(context.filename)) return {}
+
+    const why =
+      "SSR renders with the server's clock, timezone and locale, and the browser hydrates with its own, so the text differs and React throws a hydration mismatch (or silently shows the wrong value). "
+
+    function report(node, what, fix) {
+      const owner = renderOwner(node)
+      if (!owner) return
+      // useRef(performance.now()) is a common timing baseline that is never rendered.
+      if (hookName(node.parent) === "useRef" && node.parent.arguments[0] === node) return
+      context.report({
+        node,
+        message: `${what} during the render of ${owner.kind === "hook" ? `hook \`${ownerName(owner.fn)}\`` : displayName(owner.fn)}. ${why}${fix}`,
+      })
+    }
+
+    const nowFix =
+      "Fix: read the time once in the route `loader` (or a server function) and pass it down as a prop, so server and client render the same value; " +
+      "or render the time-dependent part in a client-only child that sets it after mount."
+    const formatFix = (needsZone) =>
+      `Fix: pass an explicit locale string${needsZone ? " and an options object with `timeZone` (e.g. `\"en-US\", { timeZone: \"UTC\" }`, or the user's zone read in the loader)" : " (e.g. `\"en-US\"`)"}; ` +
+      "or render it in a client-only child after mount."
+
+    function checkFormat(node, receiver, method, args) {
+      const isDate = method !== "toLocaleString" || looksLikeDate(receiver)
+      const [locale, options] = args
+      const okLocale = isLocaleString(context, locale)
+      const okZone = !isDate || hasTimeZone(context, options)
+      if (okLocale && okZone) return
+      const missing = [!okLocale && "an explicit locale", !okZone && "a `timeZone`"].filter(Boolean).join(" and ")
+      report(node, `\`.${method}()\` without ${missing}`, formatFix(isDate))
+    }
+
+    return {
+      CallExpression(node) {
+        const callee = node.callee
+        if (callee.type !== "MemberExpression" || callee.computed) return
+        const obj = callee.object
+        const prop = callee.property.name
+        if (prop === "now" && obj.type === "Identifier" && (obj.name === "Date" || obj.name === "performance")) {
+          report(node, `\`${obj.name}.now()\``, nowFix)
+          return
+        }
+        if (prop === "toLocaleString" || prop === "toLocaleDateString" || prop === "toLocaleTimeString") {
+          checkFormat(node, obj, prop, node.arguments)
+          return
+        }
+        // Intl.DateTimeFormat("en-US") without `new` also constructs.
+        if (obj.type === "Identifier" && obj.name === "Intl") intlFormat(node, prop)
+      },
+      NewExpression(node) {
+        const callee = node.callee
+        if (callee.type === "Identifier" && callee.name === "Date" && node.arguments.length === 0) {
+          report(node, "`new Date()`", nowFix)
+          return
+        }
+        if (
+          callee.type === "MemberExpression" &&
+          !callee.computed &&
+          callee.object.type === "Identifier" &&
+          callee.object.name === "Intl"
+        ) {
+          intlFormat(node, callee.property.name)
+        }
+      },
+    }
+
+    function intlFormat(node, kind) {
+      if (kind !== "DateTimeFormat" && kind !== "NumberFormat") return
+      const isDate = kind === "DateTimeFormat"
+      const [locale, options] = node.arguments
+      const okLocale = isLocaleString(context, locale)
+      const okZone = !isDate || hasTimeZone(context, options)
+      if (okLocale && okZone) return
+      const missing = [!okLocale && "an explicit locale", !okZone && "a `timeZone`"].filter(Boolean).join(" and ")
+      report(node, `\`Intl.${kind}\` without ${missing}`, formatFix(isDate))
+    }
+  },
+}
+
+// ---------------------------------------------------------------------------
 
 export default {
   meta: { name: "react-autofix" },
@@ -956,6 +1443,10 @@ export default {
     "legend-list-recycle-items": legendListRecycleItems,
     "server-fn-validator": serverFnValidator,
     "parallel-loader-awaits": parallelLoaderAwaits,
+    "no-effect-in-component": noEffectInComponent,
+    "no-timer-in-component": noTimerInComponent,
+    "no-server-import-in-client": noServerImportInClient,
+    "no-time-in-render": noTimeInRender,
   },
 }
 
@@ -966,4 +1457,8 @@ export const recommendedRules = {
   "react-autofix/legend-list-recycle-items": "error",
   "react-autofix/server-fn-validator": "error",
   "react-autofix/parallel-loader-awaits": "error",
+  "react-autofix/no-effect-in-component": "error",
+  "react-autofix/no-timer-in-component": "error",
+  "react-autofix/no-server-import-in-client": "error",
+  "react-autofix/no-time-in-render": "error",
 }
