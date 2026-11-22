@@ -17,6 +17,7 @@
     "db:migrate": "vpx scripts/migrate.ts",
     "db:backfill": "vpx scripts/backfill.ts",
     "db:embed": "vpx scripts/embed.ts",
+    "db:hydrate": "vpx scripts/hydrate.ts",
     "xenv:rotate": "vpx scripts/rotate-x-env.ts --both",
     "xenv:rotate:file": "vpx scripts/rotate-x-env.ts --both --input scripts/fetch.ts",
     "doctor": "vpx react-doctor@latest"
