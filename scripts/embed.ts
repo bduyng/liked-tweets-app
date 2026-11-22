@@ -1,139 +1,50 @@
 /**
- * Backfills the `embedding` column for tweets that do not have one yet.
+ * Backfills the `embedding` column for tweets that do not have one from the
+ * active model yet (missing, or embedded by a different model).
  *
- * Usage: pnpm db:embed
+ * Usage: pnpm db:embed [--since 6m|3y|90d|all]
  *
- * Requires an embedding provider. There is deliberately no default: the
- * dimension of the column (1536) is only correct for some models, and
- * silently writing vectors from the wrong one would poison every semantic
- * search. This script refuses to run until a provider is configured.
+ * --since limits it to tweets posted in that window (read from the id, like
+ * db:hydrate). Default all. Rate-limit errors (429) are retried with backoff,
+ * so free tiers just make it slower.
  *
- * Configure one of:
- *   EMBEDDINGS_PROVIDER=openai        EMBEDDINGS_API_KEY=sk-...
- *   EMBEDDINGS_PROVIDER=google        GEMINI_API_KEY=...
- *   EMBEDDINGS_PROVIDER=ollama        (local, no key; OLLAMA_HOST defaults
- *                                      to http://localhost:11434)
- * Optional: EMBEDDINGS_MODEL to override the per-provider default.
+ * Requires an embedding provider; see src/lib/embeddings.ts. There is
+ * deliberately no default: the search server must use the same model, and
+ * this script refuses to run until one is configured.
  */
 import { neon } from "@neondatabase/serverless"
 import { config } from "dotenv"
 
+import { minIdForDate, parseSince } from "../src/lib/hydrate-tweet"
+import {
+  EMBED_DIMENSIONS,
+  resolveEmbeddingProvider,
+} from "../src/lib/embeddings"
+
 config({ path: ".env.local" })
 
 const BATCH_SIZE = 100
-/** Rows whose text starts with the capture prefix still search fine. */
-const EMBED_DIMENSIONS = 1536
 
-type Provider = {
-  name: string
-  model: string
-  dimensions: number
-  embed: (texts: Array<string>) => Promise<Array<Array<number>>>
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+function arg(name: string, fallback: string) {
+  const index = process.argv.indexOf(`--${name}`)
+  return index === -1 ? fallback : (process.argv[index + 1] ?? fallback)
 }
 
-function resolveProvider(): Provider | null {
-  const choice = process.env.EMBEDDINGS_PROVIDER?.toLowerCase()
-
-  if (choice === "openai") {
-    const key = process.env.EMBEDDINGS_API_KEY
-    if (!key) throw new Error("EMBEDDINGS_API_KEY is required for openai")
-    const model = process.env.EMBEDDINGS_MODEL ?? "text-embedding-3-small"
-    return {
-      name: "openai",
-      model,
-      dimensions: EMBED_DIMENSIONS,
-      async embed(texts) {
-        const response = await fetch("https://api.openai.com/v1/embeddings", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${key}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ model, input: texts }),
-        })
-        if (!response.ok) {
-          throw new Error(`openai ${response.status}: ${await response.text()}`)
-        }
-        const payload = await response.json()
-        return payload.data.map((d: any) => d.embedding as Array<number>)
-      },
+/** Retries rate-limit errors; anything else fails the run. */
+async function withBackoff<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await run()
+    } catch (error) {
+      const message = (error as Error).message
+      if (!/\b429\b/.test(message) || attempt >= 8) throw error
+      const wait = Math.min(60_000, 5_000 * 2 ** attempt)
+      process.stdout.write(`\n  rate limited; waiting ${wait / 1000}s\n`)
+      await sleep(wait)
     }
   }
-
-  if (choice === "google") {
-    const key = process.env.GEMINI_API_KEY
-    if (!key) throw new Error("GEMINI_API_KEY is required for google")
-    // text-embedding-004 is 768; embed it into the 1536-dim column by
-    // padding, which preserves cosine similarity.
-    const model = process.env.EMBEDDINGS_MODEL ?? "text-embedding-004"
-    return {
-      name: "google",
-      model,
-      dimensions: EMBED_DIMENSIONS,
-      async embed(texts) {
-        const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:batchEmbedContents?key=${key}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              requests: texts.map((text) => ({
-                model: `models/${model}`,
-                content: { parts: [{ text }] },
-              })),
-            }),
-          }
-        )
-        if (!response.ok) {
-          throw new Error(`google ${response.status}: ${await response.text()}`)
-        }
-        const payload = await response.json()
-        return payload.embeddings.map((e: any) => {
-          const raw = e.values as Array<number>
-          // Zero-pad to the column width. Cosine distance is scale-free, so
-          // padding does not change the ranking it produces.
-          return [
-            ...raw,
-            ...Array.from({ length: EMBED_DIMENSIONS - raw.length }, () => 0),
-          ]
-        })
-      },
-    }
-  }
-
-  if (choice === "ollama") {
-    const host = process.env.OLLAMA_HOST ?? "http://localhost:11434"
-    const model = process.env.EMBEDDINGS_MODEL ?? "nomic-embed-text"
-    return {
-      name: "ollama",
-      model,
-      dimensions: EMBED_DIMENSIONS,
-      async embed(texts) {
-        const vectors: Array<Array<number>> = []
-        for (const text of texts) {
-          const response = await fetch(`${host}/api/embeddings`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ model, prompt: text }),
-          })
-          if (!response.ok) {
-            throw new Error(
-              `ollama ${response.status}: ${await response.text()}`
-            )
-          }
-          const payload = await response.json()
-          const raw = payload.embedding as Array<number>
-          vectors.push([
-            ...raw,
-            ...Array.from({ length: EMBED_DIMENSIONS - raw.length }, () => 0),
-          ])
-        }
-        return vectors
-      },
-    }
-  }
-
-  return null
 }
 
 async function main() {
@@ -143,7 +54,7 @@ async function main() {
     process.exit(1)
   }
 
-  const provider = resolveProvider()
+  const provider = resolveEmbeddingProvider()
   if (!provider) {
     console.error(
       [
@@ -161,15 +72,21 @@ async function main() {
     process.exit(1)
   }
 
-  console.log(`Provider: ${provider.name} (${provider.model})`)
+  const since = parseSince(arg("since", "all"))
+  const minId = (since ? minIdForDate(since) : 0n).toString()
+  console.log(
+    `Provider: ${provider.id}${since ? `, tweets posted since ${since.toISOString().slice(0, 10)}` : ""}`
+  )
   const sql = neon(url)
 
-  const total = await sql`
+  const [{ n: total }] = await sql`
     SELECT count(*)::int AS n FROM tweets
-    WHERE embedding IS NULL AND btrim(coalesce(text, '')) <> ''
+    WHERE btrim(coalesce(text, '')) <> ''
+      AND embedding_model IS DISTINCT FROM ${provider.id}
+      AND id::numeric >= ${minId}::numeric
   `
-  console.log(`Rows needing embeddings: ${total[0].n}`)
-  if (total[0].n === 0) {
+  console.log(`Rows needing embeddings: ${total}`)
+  if (total === 0) {
     console.log("Nothing to do.")
     return
   }
@@ -177,8 +94,10 @@ async function main() {
   let done = 0
   while (true) {
     const batch = await sql`
-      SELECT id, text FROM tweets
-      WHERE embedding IS NULL AND btrim(coalesce(text, '')) <> ''
+      SELECT id, text, screen_name, author_name FROM tweets
+      WHERE btrim(coalesce(text, '')) <> ''
+        AND embedding_model IS DISTINCT FROM ${provider.id}
+        AND id::numeric >= ${minId}::numeric
       ORDER BY created_at DESC
       LIMIT ${BATCH_SIZE}
     `
@@ -186,31 +105,43 @@ async function main() {
 
     // Include the author so the vector carries who said it, matching the
     // weighting the lexical index already applies.
-    const inputs = batch.map((row: any) => {
-      const author = row.screen_name ? `@${row.screen_name}: ` : ""
+    const inputs = batch.map((row) => {
+      const author = row.screen_name
+        ? `${row.author_name ?? row.screen_name} (@${row.screen_name}): `
+        : ""
       return `${author}${row.text}`.slice(0, 8000)
     })
 
-    const vectors = await provider.embed(inputs)
-    for (let i = 0; i < batch.length; i++) {
-      const vector = vectors[i]
-      if (!vector) continue
-      if (vector.length !== provider.dimensions) {
-        throw new Error(
-          `${provider.name} returned ${vector.length} dims, expected ${provider.dimensions}`
-        )
-      }
-      await sql.query(
-        "UPDATE tweets SET embedding = $1::vector WHERE id = $2",
-        [`[${vector.join(",")}]`, batch[i].id] as never[]
+    const vectors = await withBackoff(() => provider.embed(inputs, "document"))
+    if (vectors.length !== batch.length) {
+      throw new Error(
+        `${provider.name} returned ${vectors.length} vectors for ${batch.length} inputs`
       )
     }
+    for (const vector of vectors) {
+      if (vector.length !== EMBED_DIMENSIONS) {
+        throw new Error(
+          `${provider.name} returned ${vector.length} dims, expected ${EMBED_DIMENSIONS}`
+        )
+      }
+    }
+
+    // One round trip per batch instead of one per row.
+    await sql`
+      UPDATE tweets t
+      SET embedding = v.embedding::halfvec, embedding_model = ${provider.id}
+      FROM unnest(
+        ${batch.map((row) => row.id as string)}::text[],
+        ${vectors.map((v) => `[${v.join(",")}]`)}::text[]
+      ) AS v(id, embedding)
+      WHERE t.id = v.id
+    `
 
     done += batch.length
-    process.stdout.write(`\r  ${done}/${total[0].n}`)
+    process.stdout.write(`\r  ${done}/${total}`)
   }
 
-  process.stdout.write(`\n\nDone. ${done} embeddings written.`)
+  process.stdout.write(`\n\nDone. ${done} embeddings written.\n`)
 }
 
 void main()

@@ -8,6 +8,8 @@ import { getSqlClient } from "@/data/db"
 import { parseSearchQuery } from "./parse-search"
 import { SINCE_WINDOWS } from "./feed-filters"
 import { likedAtTimestamps, scanLikesPage } from "./like-sync"
+import { embedQuery } from "./query-embedding.server"
+import type { QueryEmbedding } from "./query-embedding.server"
 import type { SinceWindow, SortOrder } from "./feed-filters"
 
 type LikeEntry = {
@@ -372,10 +374,11 @@ export type TweetSearch = {
   limit?: number
   /**
    * Embedding of the query, used as the semantic arm of a hybrid search.
-   * Omit it and search falls back to lexical only — the semantic half simply
-   * contributes no results rather than erroring.
+   * Omitted: computed here from the free text with the configured provider.
+   * null: lexical only (also what happens when no provider is configured or
+   * the embedding call fails).
    */
-  embedding?: Array<number> | null
+  embedding?: QueryEmbedding | null
 }
 
 export type SearchOptions = Omit<TweetSearch, "embedding">
@@ -477,11 +480,14 @@ export async function getSavedTweetsFromDb(search: string | TweetSearch = "") {
     return rows.map((row) => row.id as string)
   }
 
-  const embedding = options.embedding
+  const embedding =
+    options.embedding === undefined
+      ? await embedQuery(query)
+      : options.embedding
 
   // websearch_to_tsquery accepts the same quoting and operators users already
   // know from search engines, and degrades gracefully on odd input.
-  if (!embedding || embedding.length === 0) {
+  if (!embedding || embedding.vector.length === 0) {
     const rows = await sql`
       SELECT id FROM tweets t
       WHERE search_vector @@ websearch_to_tsquery('english', ${query})
@@ -496,41 +502,59 @@ export async function getSavedTweetsFromDb(search: string | TweetSearch = "") {
     return rows.map((row) => row.id as string)
   }
 
-  const vectorLiteral = `[${embedding.join(",")}]`
-  const rows = await sql`
-    WITH lexical AS (
-      SELECT id,
-             row_number() OVER (
-               ORDER BY ts_rank(search_vector, websearch_to_tsquery('english', ${query})) DESC
-             ) AS rank
-      FROM tweets
-      WHERE search_vector @@ websearch_to_tsquery('english', ${query})
-        AND ${filterClause(sql, resolved)}
-      LIMIT ${RRF_WINDOW}
-    ),
-    semantic AS (
-      SELECT id,
-             row_number() OVER (ORDER BY embedding <=> ${vectorLiteral}::vector) AS rank
-      FROM tweets
-      WHERE embedding IS NOT NULL
-        AND ${filterClause(sql, resolved)}
-      LIMIT ${RRF_WINDOW}
-    ),
-    fused AS (
-      SELECT id, sum(1.0 / (${RRF_K} + rank)) AS score
-      FROM (
-        SELECT id, rank FROM lexical
-        UNION ALL
-        SELECT id, rank FROM semantic
-      ) AS arms
-      GROUP BY id
-    )
-    SELECT f.id
-    FROM fused f
-    JOIN tweets t ON t.id = f.id
-    ORDER BY ${byRelevance ? sql`f.score DESC, t.created_at DESC` : order}
-    LIMIT ${limit}
-  `
+  const vectorLiteral = `[${embedding.vector.join(",")}]`
+  // The semantic arm orders by distance and limits in the same SELECT, which
+  // is the only shape the HNSW index serves; a window function over the whole
+  // table would scan every row instead. Iterative scan keeps pulling index
+  // candidates until the filters (author, tag, media, since) leave enough rows,
+  // rather than returning a short list after post-filtering. SET LOCAL only
+  // lives for this transaction, which is one HTTP round trip on Neon.
+  const [, , rows] = await sql.transaction([
+    // Candidate list size: must be at least RRF_WINDOW, or the index returns
+    // fewer rows than asked for (pgvector's default is 40). SET takes no bind
+    // parameters, hence the literal.
+    sql`SET LOCAL hnsw.ef_search = 100`,
+    sql`SET LOCAL hnsw.iterative_scan = relaxed_order`,
+    sql`
+      WITH lexical AS (
+        SELECT id,
+               row_number() OVER (
+                 ORDER BY ts_rank(search_vector, websearch_to_tsquery('english', ${query})) DESC
+               ) AS rank
+        FROM tweets
+        WHERE search_vector @@ websearch_to_tsquery('english', ${query})
+          AND ${filterClause(sql, resolved)}
+        LIMIT ${RRF_WINDOW}
+      ),
+      nearest AS (
+        SELECT id, embedding <=> ${vectorLiteral}::halfvec AS distance
+        FROM tweets
+        WHERE embedding IS NOT NULL
+          AND embedding_model = ${embedding.model}
+          AND ${filterClause(sql, resolved)}
+        ORDER BY embedding <=> ${vectorLiteral}::halfvec
+        LIMIT ${RRF_WINDOW}
+      ),
+      semantic AS (
+        -- relaxed_order may return candidates slightly out of order.
+        SELECT id, row_number() OVER (ORDER BY distance) AS rank FROM nearest
+      ),
+      fused AS (
+        SELECT id, sum(1.0 / (${RRF_K} + rank)) AS score
+        FROM (
+          SELECT id, rank FROM lexical
+          UNION ALL
+          SELECT id, rank FROM semantic
+        ) AS arms
+        GROUP BY id
+      )
+      SELECT f.id
+      FROM fused f
+      JOIN tweets t ON t.id = f.id
+      ORDER BY ${byRelevance ? sql`f.score DESC, t.created_at DESC` : order}
+      LIMIT ${limit}
+    `,
+  ])
   return rows.map((row) => row.id as string)
 }
 

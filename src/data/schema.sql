@@ -50,9 +50,15 @@ CREATE TABLE IF NOT EXISTS tweets (
     setweight(to_tsvector('english', coalesce(text, '')), 'B')
   ) STORED,
 
-  -- Semantic search. 1536 dims matches OpenAI text-embedding-3-small.
-  -- Nullable: embeddings are backfilled separately and not every row has one.
-  embedding     vector(1536)
+  -- Semantic search. Half precision and 768 dims: a quarter of the size of
+  -- vector(1536), which matters on the 1 GB free tier (the HNSW index is
+  -- most of the table). 768 is nomic-embed-text's native width; OpenAI and
+  -- Gemini models are asked for 768 dims. Nullable: backfilled separately.
+  embedding     halfvec(768),
+
+  -- "<provider>:<model>" that produced `embedding`. Vectors from different
+  -- models are not comparable, so search only reads rows from the active one.
+  embedding_model TEXT
 );
 
 -- ---------------------------------------------------------------------------
@@ -72,7 +78,26 @@ ALTER TABLE tweets ADD COLUMN IF NOT EXISTS like_count    INTEGER;
 ALTER TABLE tweets ADD COLUMN IF NOT EXISTS reply_count   INTEGER;
 ALTER TABLE tweets ADD COLUMN IF NOT EXISTS quote_count   INTEGER;
 ALTER TABLE tweets ADD COLUMN IF NOT EXISTS has_media     BOOLEAN;
-ALTER TABLE tweets ADD COLUMN IF NOT EXISTS embedding     vector(1536);
+ALTER TABLE tweets ADD COLUMN IF NOT EXISTS embedding     halfvec(768);
+ALTER TABLE tweets ADD COLUMN IF NOT EXISTS embedding_model TEXT;
+-- Set when X reports the tweet deleted or private, so hydration skips it.
+ALTER TABLE tweets ADD COLUMN IF NOT EXISTS unavailable_at TIMESTAMPTZ;
+
+-- Older databases have embedding vector(1536). Vectors cannot be cast down a
+-- dimension, so the column is replaced and must be re-embedded (pnpm
+-- db:embed). Guarded by the current type, so re-running is a no-op.
+DO $$
+BEGIN
+  IF (SELECT format_type(atttypid, atttypmod) FROM pg_attribute
+      WHERE attrelid = 'tweets'::regclass AND attname = 'embedding'
+        AND NOT attisdropped) IS DISTINCT FROM 'halfvec(768)' THEN
+    DROP INDEX IF EXISTS idx_tweets_embedding;
+    ALTER TABLE tweets DROP COLUMN IF EXISTS embedding;
+    ALTER TABLE tweets ADD COLUMN embedding halfvec(768);
+    UPDATE tweets SET embedding_model = NULL WHERE embedding_model IS NOT NULL;
+  END IF;
+END
+$$;
 
 -- Added after the initial rollout of this file, so it is an ALTER rather than
 -- part of the CREATE TABLE.
@@ -105,7 +130,7 @@ CREATE INDEX IF NOT EXISTS idx_tweets_search_vector
 -- Approximate nearest-neighbour search. The operator class must match the
 -- operator used at query time (<=> cosine).
 CREATE INDEX IF NOT EXISTS idx_tweets_embedding
-  ON tweets USING HNSW (embedding vector_cosine_ops);
+  ON tweets USING HNSW (embedding halfvec_cosine_ops);
 
 -- Author + tag filter, which is the common "one person's posts about X" query.
 CREATE INDEX IF NOT EXISTS idx_tweets_author_tags
