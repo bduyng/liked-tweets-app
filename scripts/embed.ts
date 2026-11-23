@@ -2,7 +2,14 @@
  * Backfills the `embedding` column for tweets that do not have one from the
  * active model yet (missing, or embedded by a different model).
  *
- * Usage: pnpm db:embed [--since 6m|3y|90d|all]
+ * Usage: pnpm db:embed [--since 6m|3y|90d|all] [--max 3000]
+ *
+ * --max caps how many tweets one run embeds (default 3000). The Cloudflare
+ * free plan allows 10k neurons/day and billing ran well above the per-token
+ * price list (10,130 tweets exhausted a full day), so 3000/day stays near
+ * 95% of the allocation and leaves the rest for search queries. Run it once a
+ * day; it resumes where it stopped. A daily-quota error stops the run instead
+ * of retrying, so it never eats the queries' share.
  *
  * --since limits it to tweets posted in that window (read from the id, like
  * db:hydrate). Default all. Rate-limit errors (429) are retried with backoff,
@@ -39,6 +46,8 @@ async function withBackoff<T>(run: () => Promise<T>): Promise<T> {
       return await run()
     } catch (error) {
       const message = (error as Error).message
+      // Daily allocation gone (code 4006): waiting won't help until reset.
+      if (/daily free allocation|"code":4006/.test(message)) throw error
       if (!/\b429\b/.test(message) || attempt >= 8) throw error
       const wait = Math.min(60_000, 5_000 * 2 ** attempt)
       process.stdout.write(`\n  rate limited; waiting ${wait / 1000}s\n`)
@@ -73,6 +82,7 @@ async function main() {
   }
 
   const since = parseSince(arg("since", "all"))
+  const max = Math.max(0, Number(arg("max", "3000")))
   const minId = (since ? minIdForDate(since) : 0n).toString()
   console.log(
     `Provider: ${provider.id}${since ? `, tweets posted since ${since.toISOString().slice(0, 10)}` : ""}`
@@ -85,21 +95,21 @@ async function main() {
       AND embedding_model IS DISTINCT FROM ${provider.id}
       AND id::numeric >= ${minId}::numeric
   `
-  console.log(`Rows needing embeddings: ${total}`)
+  console.log(`Rows needing embeddings: ${total} (this run: up to ${max})`)
   if (total === 0) {
     console.log("Nothing to do.")
     return
   }
 
   let done = 0
-  while (true) {
+  while (done < max) {
     const batch = await sql`
       SELECT id, text, screen_name, author_name FROM tweets
       WHERE btrim(coalesce(text, '')) <> ''
         AND embedding_model IS DISTINCT FROM ${provider.id}
         AND id::numeric >= ${minId}::numeric
       ORDER BY created_at DESC
-      LIMIT ${BATCH_SIZE}
+      LIMIT ${Math.min(BATCH_SIZE, max - done)}
     `
     if (batch.length === 0) break
 
@@ -141,7 +151,9 @@ async function main() {
     process.stdout.write(`\r  ${done}/${total}`)
   }
 
-  process.stdout.write(`\n\nDone. ${done} embeddings written.\n`)
+  process.stdout.write(
+    `\n\nDone. ${done} embeddings written, ${Math.max(0, total - done)} left.\n`
+  )
 }
 
 void main()
