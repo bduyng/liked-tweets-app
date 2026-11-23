@@ -29,6 +29,19 @@ function arg(name: string, fallback: string) {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/** Neon over HTTP: a dropped connection should not end a long run. */
+async function retryDb<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await run()
+    } catch (error) {
+      if (attempt >= 5) throw error
+      console.warn(`\n  db: ${(error as Error).message}; retrying`)
+      await sleep(3000 * 2 ** attempt)
+    }
+  }
+}
+
 type Outcome =
   | { kind: "ok"; row: HydratedRow }
   | { kind: "unavailable"; id: string }
@@ -111,7 +124,7 @@ async function main() {
       o.kind === "unavailable" ? [o.id] : []
     )
     if (found.length > 0) {
-      await sql`
+      await retryDb(() => sql`
         UPDATE tweets t SET
           text        = v.text,
           posted_at   = v.posted_at,
@@ -128,13 +141,13 @@ async function main() {
           reply_count int, has_media boolean
         )
         WHERE t.id = v.id
-      `
+      `)
     }
     if (missing.length > 0) {
-      await sql`
+      await retryDb(() => sql`
         UPDATE tweets SET unavailable_at = now()
         WHERE id = ANY(${missing}::text[])
-      `
+      `)
     }
     ok += found.length
     unavailable += missing.length
