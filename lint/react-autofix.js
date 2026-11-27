@@ -209,6 +209,83 @@ const supportsEffectEvent = (filename) => {
 }
 
 // ---------------------------------------------------------------------------
+// Project kind: React Native / Expo, or a web (TanStack Start) app. Read from
+// the nearest package.json that depends on react, react-native or expo, so
+// one plugin file gives each kind the right rules and messages.
+// ---------------------------------------------------------------------------
+
+const projectCache = new Map()
+
+/**
+ * { root, native, ssr } for the file's project. `native`: React Native/Expo.
+ * `ssr`: the web build pre-renders HTML that the client hydrates (always for
+ * a web app; for Expo only with app.json `web.output` "static" or "server").
+ */
+function projectOf(filename) {
+  for (let dir = dirname(filename); ; ) {
+    if (projectCache.has(dir)) return projectCache.get(dir)
+    const pkg = join(dir, "package.json")
+    if (existsSync(pkg)) {
+      let info = null
+      try {
+        const json = JSON.parse(readFileSync(pkg, "utf8"))
+        const deps = { ...json.devDependencies, ...json.dependencies }
+        const native = Boolean(deps.expo || deps["react-native"])
+        if (native || deps.react) {
+          let webOutput = null
+          try {
+            webOutput = JSON.parse(readFileSync(join(dir, "app.json"), "utf8")).expo?.web?.output ?? null
+          } catch {}
+          const ssr = native
+            ? Boolean(deps["react-native-web"]) && (webOutput === "static" || webOutput === "server")
+            : true
+          info = { root: dir, native, ssr }
+        }
+      } catch {}
+      if (info) {
+        projectCache.set(dir, info)
+        return info
+      }
+    }
+    const parent = dirname(dir)
+    if (parent === dir) return { root: null, native: false, ssr: true }
+    dir = parent
+  }
+}
+
+const isNative = (filename) => projectOf(filename).native
+
+/** Where named hooks live: `src/hooks/` in web apps, next to the feature in Expo apps. */
+const hookHome = (filename, name) =>
+  isNative(filename)
+    ? `a hook file next to the feature (e.g. \`features/<feature>/use-${name}.ts\`, or \`lib/use-${name}.ts\` when shared)`
+    : `\`src/hooks/use-${name}.ts\``
+
+/** Is `name` imported from `source` (any specifier) in this file? */
+function importedFrom(program, name, sources) {
+  for (const stmt of program.body) {
+    if (stmt.type !== "ImportDeclaration") continue
+    if (!sources.some((s) => (typeof s === "string" ? s === stmt.source.value : s.test(stmt.source.value)))) continue
+    if (stmt.specifiers.some((s) => s.local.name === name)) return stmt.source.value
+  }
+  return null
+}
+
+/** Does the file end statements with `;` (so inserted code matches)? */
+const usesSemicolons = (context) => {
+  const body = context.sourceCode.ast.body
+  const src = context.sourceCode.getText()
+  return body.length > 0 && src.slice(...range(body[0])).trimEnd().endsWith(";")
+}
+
+/** Text range of a JSX attribute plus the whitespace before it. */
+function attributeWithLead(src, attr) {
+  let start = range(attr)[0]
+  while (start > 0 && /\s/.test(src[start - 1])) start--
+  return [start, range(attr)[1]]
+}
+
+// ---------------------------------------------------------------------------
 // Rule: no-random-in-render
 // ---------------------------------------------------------------------------
 
@@ -251,20 +328,26 @@ const noRandomInRender = {
           }
         }
         if (!component) return
+        const { native, ssr } = projectOf(context.filename)
 
         if (nested.length === 0) {
           context.report({
             node,
             message:
-              "Math.random() runs during render, so the server HTML and the client's first render get different values (hydration mismatch). " +
+              (ssr
+                ? native
+                  ? "Math.random() runs during render: the web build pre-renders this screen (app.json web.output) and the client's first render gets a different value (hydration mismatch), and on every platform the value changes on each re-render. "
+                  : "Math.random() runs during render, so the server HTML and the client's first render get different values (hydration mismatch). "
+                : "Math.random() runs during render, so the value changes on every re-render (the UI jumps when unrelated state changes, and React Compiler may cache one value and not another). ") +
               "Fix: derive the value from `const id = React.useId()` (hash its characters to a number), " +
               "or use a fixed value (a skeleton does not need a random width).",
           })
           return
         }
         // Only a useState/useMemo initialiser runs during render; any other
-        // nested function (handler, effect) runs on the client only.
-        if (nested.length !== 1) return
+        // nested function (handler, effect) runs on the client only. Without
+        // SSR an initialiser runs once per mount, which is fine.
+        if (nested.length !== 1 || !ssr) return
         const hookCall = nested[0].parent
         const hook = hookName(hookCall)
         if (
@@ -278,7 +361,7 @@ const noRandomInRender = {
         reported.add(hookCall)
 
         const message =
-          `Math.random() inside this ${hook} initialiser runs during render, so server and client get different values (hydration mismatch). ` +
+          `Math.random() inside this ${hook} initialiser runs during render, so ${native ? "the pre-rendered web HTML (app.json web.output) and the client" : "server and client"} get different values (hydration mismatch). ` +
           (hook === "useState"
             ? "Fix: if the value never changes, drop the setter and run `vp lint --fix` (it rewrites to useMemo over React.useId()); if it must change later, start from a fixed value and set a random one in the event handler that changes it."
             : "Fix: run `vp lint --fix` (it derives the value from React.useId()).")
@@ -467,6 +550,27 @@ const SOURCE_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", "/index.tsx", "/index.t
 
 const tsconfigCache = new Map()
 
+/** JSONC -> JSON: drops // and /* *\/ comments outside strings ("**\/*.ts" globs stay). */
+function stripJsonComments(text) {
+  let out = ""
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (c === '"') {
+      const start = i
+      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++
+      out += text.slice(start, i + 1)
+    } else if (c === "/" && text[i + 1] === "/") {
+      while (i < text.length && text[i] !== "\n") i++
+      out += "\n"
+    } else if (c === "/" && text[i + 1] === "*") {
+      i = text.indexOf("*/", i + 2)
+      if (i === -1) break
+      i++
+    } else out += c
+  }
+  return out
+}
+
 function tsconfigPathsFor(filename) {
   let dir = dirname(filename)
   while (true) {
@@ -475,10 +579,7 @@ function tsconfigPathsFor(filename) {
     if (existsSync(file)) {
       let result = { baseDir: dir, paths: {} }
       try {
-        const text = readFileSync(file, "utf8")
-          .replace(/\/\*[\s\S]*?\*\//g, "")
-          .replace(/(^|[^:"])\/\/.*$/gm, "$1")
-          .replace(/,(\s*[}\]])/g, "$1")
+        const text = stripJsonComments(readFileSync(file, "utf8")).replace(/,(\s*[}\]])/g, "$1")
         const options = JSON.parse(text).compilerOptions ?? {}
         result = { baseDir: join(dir, options.baseUrl ?? "."), paths: options.paths ?? {} }
       } catch {}
@@ -787,6 +888,8 @@ const serverFnValidator = {
     },
   },
   create(context) {
+    // SSR-only: React Native/Expo apps have no server render, loader or server functions.
+    if (isNative(context.filename)) return {}
     return {
       CallExpression(node) {
         const callee = node.callee
@@ -883,6 +986,8 @@ const parallelLoaderAwaits = {
     },
   },
   create(context) {
+    // SSR-only: React Native/Expo apps have no server render, loader or server functions.
+    if (isNative(context.filename)) return {}
     function check(fn) {
       if (!fn.async || fn.body.type !== "BlockStatement") return
       const src = context.sourceCode.getText()
@@ -1052,6 +1157,7 @@ const noEffectInComponent = {
         if (!fn || functionKind(fn) !== "component") return
 
         const src = context.sourceCode.getText()
+        const native = isNative(context.filename)
         const deps = node.arguments[1]
         const when =
           deps?.type === "ArrayExpression"
@@ -1063,13 +1169,21 @@ const noEffectInComponent = {
           node: node.callee,
           message:
             `\`${name}\` ${when} inside component ${displayName(fn)}. ` +
-            "An effect in a component runs after paint and on the client only, so state synced there renders twice, flickers and races; it is almost never the right tool. " +
-            "Fix, in this order: (1) if it computes a value from props or state, derive it during render (useMemo if expensive) and delete the effect and its state; " +
-            "(2) if it reacts to something the user did, do it in that event handler; " +
-            "(3) if it loads data, load it in the route `loader` or a query; " +
-            "(4) if it resets state when a prop changes, render the component with `key={thatProp}`; " +
-            "(5) only if it really synchronises with an external system (subscription, DOM/browser API, storage, timer), " +
-            "move it into a named hook in `src/hooks/use-<what-it-syncs>.ts` (e.g. `useMediaQuery`, `useScrollRestore`) and call that hook here.",
+            (native
+              ? "An effect in a component runs after the frame is drawn, so state synced there renders twice, flickers and races; it is almost never the right tool. " +
+                "Fix, in this order: (1) if it computes a value from props or state, derive it during render (useMemo if expensive) and delete the effect and its state; " +
+                "(2) if it reacts to something the user did, do it in that event handler (onPress, onChangeText, onSubmitEditing); " +
+                "(3) if it loads or saves data, do it in the store or query that owns the data (a Legend State observable and its actions, or a query hook), not in the screen; " +
+                "(4) if it resets state when a prop or route param changes, render the component with `key={thatProp}`; " +
+                "(5) only if it really synchronises with an external system (AppState/Linking/notification listener, splash screen, native module, storage, timer), " +
+                `move it into a named hook (e.g. \`useOtaUpdates\`, \`useHideSplash\`, \`useThemeSync\`) in ${hookHome(context.filename, "<what-it-syncs>")}, and call that hook here.`
+              : "An effect in a component runs after paint and on the client only, so state synced there renders twice, flickers and races; it is almost never the right tool. " +
+                "Fix, in this order: (1) if it computes a value from props or state, derive it during render (useMemo if expensive) and delete the effect and its state; " +
+                "(2) if it reacts to something the user did, do it in that event handler; " +
+                "(3) if it loads data, load it in the route `loader` or a query; " +
+                "(4) if it resets state when a prop changes, render the component with `key={thatProp}`; " +
+                "(5) only if it really synchronises with an external system (subscription, DOM/browser API, storage, timer), " +
+                "move it into a named hook in `src/hooks/use-<what-it-syncs>.ts` (e.g. `useMediaQuery`, `useScrollRestore`) and call that hook here."),
         })
       },
     }
@@ -1104,14 +1218,18 @@ const noTimerInComponent = {
         if (!TIMERS.has(name)) return
         const owner = owningComponentOrHook(node)
         if (owner?.kind !== "component") return
+        const native = isNative(context.filename)
         context.report({
           node: node.callee,
           message:
             `\`${name}\` inside component ${displayName(owner.fn)}. ` +
             "A timer in a component usually hides an ordering problem (state not ready yet, layout not measured, data not loaded) and makes the result depend on timing, so it breaks on slower devices. " +
-            "Fix: remove the delay and fix the cause: derive the value during render, await the promise that makes the state ready, or run the code in the callback that signals readiness (onLoad, a ref callback, the list's own event). " +
-            "If the delay is the feature (debounce, polling, measuring after paint), call a named hook from src/hooks instead, e.g. `useDebouncedValue(value, ms)`, `useInterval(fn, ms)` or `useAfterPaint(fn)`, " +
-            "writing it in `src/hooks/use-<name>.ts` if it does not exist yet.",
+            (native
+              ? "Fix: remove the delay and fix the cause: derive the value during render, await the promise that makes the state ready, or run the code in the callback that signals readiness (onLayout, onLoad, a sheet's onChange/onAnimate, a Reanimated `withTiming(v, cfg, (finished) => ...)` callback via `scheduleOnRN`, the list's own event). " +
+                `If the delay is the feature (debounce, polling, a toast's auto-dismiss), call a named hook instead, e.g. \`useDebouncedValue(value, ms)\` or \`useInterval(fn, ms)\`, writing it in ${hookHome(context.filename, "<name>")} if it does not exist yet.`
+              : "Fix: remove the delay and fix the cause: derive the value during render, await the promise that makes the state ready, or run the code in the callback that signals readiness (onLoad, a ref callback, the list's own event). " +
+                "If the delay is the feature (debounce, polling, measuring after paint), call a named hook from src/hooks instead, e.g. `useDebouncedValue(value, ms)`, `useInterval(fn, ms)` or `useAfterPaint(fn)`, " +
+                "writing it in `src/hooks/use-<name>.ts` if it does not exist yet."),
         })
       },
     }
@@ -1184,6 +1302,8 @@ const noServerImportInClient = {
     },
   },
   create(context) {
+    // SSR-only: React Native/Expo apps have no server render, loader or server functions.
+    if (isNative(context.filename)) return {}
     const filename = context.filename
     if (isExemptFile(filename) || isServerOnlyFile(filename)) return {}
 
@@ -1353,6 +1473,8 @@ const noTimeInRender = {
     },
   },
   create(context) {
+    // SSR-only: React Native/Expo apps have no server render, loader or server functions.
+    if (isNative(context.filename)) return {}
     if (isExemptFile(context.filename)) return {}
 
     const why =
@@ -1433,6 +1555,1019 @@ const noTimeInRender = {
   },
 }
 
+// ===========================================================================
+// React Native / Expo rules. Each one only fires in a project whose
+// package.json depends on react-native or expo (see projectOf), or on an
+// API that only exists there.
+// ===========================================================================
+
+/** Literal values an expression can take: "x", cond ? "a" : "b"; null if any is dynamic. */
+function literalOutcomes(node) {
+  if (!node) return null
+  if (node.type === "Literal" && typeof node.value === "string") return [node.value]
+  if (node.type === "TemplateLiteral" && node.expressions.length === 0) return [node.quasis[0].value.cooked]
+  if (node.type === "TSAsExpression" || node.type === "TSSatisfiesExpression") return literalOutcomes(node.expression)
+  if (node.type === "ConditionalExpression") {
+    const a = literalOutcomes(node.consequent)
+    const b = literalOutcomes(node.alternate)
+    return a && b ? [...a, ...b] : null
+  }
+  return null
+}
+
+const isCall = (node, object, method) =>
+  node?.type === "CallExpression" &&
+  node.callee.type === "MemberExpression" &&
+  !node.callee.computed &&
+  node.callee.property.name === method &&
+  (object === null ||
+    (node.callee.object.type === "Identifier" && node.callee.object.name === object))
+
+/** The `{ ... }` argument of a top-level `const styles = StyleSheet.create({ ... })`. */
+function stylesSheet(program) {
+  for (const stmt of program.body) {
+    const decl = stmt.type === "ExportNamedDeclaration" ? stmt.declaration : stmt
+    if (decl?.type !== "VariableDeclaration") continue
+    for (const d of decl.declarations) {
+      if (d.id.type !== "Identifier" || d.id.name !== "styles") continue
+      const arg = isCall(d.init, "StyleSheet", "create") ? d.init.arguments[0] : null
+      return arg?.type === "ObjectExpression" ? arg : false
+    }
+  }
+  return null
+}
+
+/**
+ * Fixes that make `styles.<key>` a StyleSheet entry `{ pointerEvents: value }`:
+ * reuse it, add it to the file's `const styles = StyleSheet.create({...})`, or
+ * create that sheet (and import StyleSheet). Returns null when `styles` is
+ * something else, so the caller reports without a fix.
+ */
+function sheetEntryFixes(context, fixer, key, value) {
+  const program = context.sourceCode.ast
+  const src = context.sourceCode.getText()
+  const semi = usesSemicolons(context) ? ";" : ""
+  const entry = `${key}: { pointerEvents: ${JSON.stringify(value)} }`
+  const sheet = stylesSheet(program)
+  if (sheet === false) return null
+  if (sheet) {
+    const existing = sheet.properties.find((p) => p.key?.name === key)
+    if (existing) {
+      return src.slice(...range(existing.value)).includes(JSON.stringify(value)) ? [] : null
+    }
+    const last = sheet.properties[sheet.properties.length - 1]
+    if (!last) return [fixer.replaceText(sheet, `{\n  ${entry},\n}`)]
+    const comma = src.slice(range(last)[1]).match(/^\s*,/)
+    return comma
+      ? [fixer.insertTextAfterRange([range(last)[1], range(last)[1] + comma[0].length], `\n  ${entry},`)]
+      : [fixer.insertTextAfter(last, `,\n  ${entry}`)]
+  }
+  if (/\bstyles\b/.test(src)) return null
+  const fixes = []
+  const rnImport = program.body.find(
+    (s) => s.type === "ImportDeclaration" && s.source.value === "react-native" && s.importKind !== "type"
+  )
+  const named = rnImport?.specifiers.filter((s) => s.type === "ImportSpecifier") ?? []
+  if (!named.some((s) => s.imported.name === "StyleSheet")) {
+    if (named.length > 0) {
+      const before = named.find((s) => s.imported.name.localeCompare("StyleSheet") > 0)
+      fixes.push(
+        before
+          ? fixer.insertTextBefore(before, "StyleSheet, ")
+          : fixer.insertTextAfter(named[named.length - 1], ", StyleSheet")
+      )
+    } else {
+      fixes.push(fixer.insertTextBefore(program.body[0], `import { StyleSheet } from "react-native"${semi}\n`))
+    }
+  }
+  const end = program.body[program.body.length - 1]
+  fixes.push(fixer.insertTextAfter(end, `\n\nconst styles = StyleSheet.create({\n  ${entry},\n})${semi}`))
+  return fixes
+}
+
+const SHEET_KEYS = { "box-none": "boxNone", "box-only": "boxOnly", none: "pointerEventsNone", auto: "pointerEventsAuto" }
+
+/** Is `node` inside the argument of a StyleSheet.create(...) call? */
+function insideStyleSheet(node) {
+  for (let p = node.parent; p; p = p.parent) if (isCall(p, "StyleSheet", "create")) return true
+  return false
+}
+
+// ---------------------------------------------------------------------------
+// Rule: pointer-events-in-style
+// ---------------------------------------------------------------------------
+
+const pointerEventsInStyle = {
+  meta: {
+    type: "problem",
+    fixable: "code",
+    docs: {
+      description:
+        "pointerEvents goes in style, and box-none/box-only only through StyleSheet.create: react-native-web deprecates the prop and drops those two values from inline style objects.",
+    },
+  },
+  create(context) {
+    if (!isNative(context.filename)) return {}
+    const src = context.sourceCode.getText()
+    // Every StyleSheet edit goes into one report's fix, so two reports never
+    // insert the same sheet twice.
+    const sheetUses = []
+
+    const webDrop =
+      "react-native-web compiles inline style objects to plain CSS, where `pointer-events: box-none` / `box-only` do not exist, so on web the value is dropped and taps hit the wrong layer (the duolingo clone's toast layer swallowed every tap on web). " +
+      "Only a `StyleSheet.create` entry gets the rules that emulate them."
+
+    return {
+      JSXAttribute(node) {
+        if (node.name.type !== "JSXIdentifier" || node.name.name !== "pointerEvents") return
+        const opening = node.parent
+        const valueNode = node.value?.type === "JSXExpressionContainer" ? node.value.expression : node.value
+        const outcomes = literalOutcomes(valueNode)
+        const valueText = node.value?.type === "JSXExpressionContainer" ? src.slice(...range(valueNode)) : src.slice(...range(node.value))
+        const why =
+          "The `pointerEvents` prop is deprecated: react-native-web warns `props.pointerEvents is deprecated. Use style.pointerEvents` on every render, and React Native documents it as a style property. "
+        const styleAttr = opening.attributes.find((a) => a.type === "JSXAttribute" && a.name?.name === "style")
+        const styleExpr = styleAttr?.value?.type === "JSXExpressionContainer" ? styleAttr.value.expression : null
+        if (styleAttr && !styleExpr) return
+
+        if (outcomes && outcomes.every((v) => v === "none" || v === "auto")) {
+          context.report({
+            node,
+            message: `${why}Fix: run \`vp lint --fix\` (it moves it into style: \`style={{ pointerEvents: ${valueText} }}\`, or appends \`{ pointerEvents: ${valueText} }\` to the existing style).`,
+            fix(fixer) {
+              const inline = `{ pointerEvents: ${valueText} }`
+              const removal = fixer.removeRange(attributeWithLead(src, node))
+              if (styleExpr) {
+                const insert =
+                  styleExpr.type === "ArrayExpression"
+                    ? styleExpr.elements.length > 0
+                      ? fixer.insertTextAfter(styleExpr.elements[styleExpr.elements.length - 1], `, ${inline}`)
+                      : fixer.replaceText(styleExpr, `[${inline}]`)
+                    : fixer.replaceText(styleExpr, `[${src.slice(...range(styleExpr))}, ${inline}]`)
+                return [removal, insert]
+              }
+              const others = opening.attributes.filter((a) => a !== node)
+              if (others.length === 0) return fixer.replaceText(node, `style={${inline}}`)
+              const lead = src.slice(attributeWithLead(src, node)[0], range(node)[0])
+              return [removal, fixer.insertTextAfter(others[others.length - 1], `${lead}style={${inline}}`)]
+            },
+          })
+          return
+        }
+        const single = outcomes?.length === 1 ? outcomes[0] : null
+        if (single === "box-none" || single === "box-only") {
+          const key = SHEET_KEYS[single]
+          sheetUses.push({
+            node,
+            key,
+            value: single,
+            message: `${why}Inline \`style={{ pointerEvents: "${single}" }}\` is no fix either: ${webDrop} Fix: run \`vp lint --fix\` (it adds \`${key}: { pointerEvents: "${single}" }\` to the file's \`StyleSheet.create\` and passes \`styles.${key}\` in style).`,
+            rewrite: (fixer) => {
+              const removal = fixer.removeRange(attributeWithLead(src, node))
+              if (styleExpr) {
+                return [
+                  removal,
+                  styleExpr.type === "ArrayExpression" && styleExpr.elements.length > 0
+                    ? fixer.insertTextAfter(styleExpr.elements[styleExpr.elements.length - 1], `, styles.${key}`)
+                    : fixer.replaceText(styleExpr, `[${src.slice(...range(styleExpr))}, styles.${key}]`),
+                ]
+              }
+              const others = opening.attributes.filter((a) => a !== node)
+              if (others.length === 0) return [fixer.replaceText(node, `style={styles.${key}}`)]
+              const lead = src.slice(attributeWithLead(src, node)[0], range(node)[0])
+              return [removal, fixer.insertTextAfter(others[others.length - 1], `${lead}style={styles.${key}}`)]
+            },
+          })
+          return
+        }
+        context.report({
+          node,
+          message:
+            `${why}${webDrop} ` +
+            `Fix: move it into style. If \`${valueText}\` can only be "none" or "auto", append \`{ pointerEvents: ${valueText} }\` to \`style\`; ` +
+            'if it can be "box-none" or "box-only", add `boxNone: { pointerEvents: "box-none" }` (and/or `boxOnly`) to a `StyleSheet.create` at the bottom of the file and pick the entry: `style={[style, cond ? styles.boxNone : undefined]}`.',
+        })
+      },
+      Property(node) {
+        if (node.key?.name !== "pointerEvents" && node.key?.value !== "pointerEvents") return
+        const object = node.parent
+        if (object?.type !== "ObjectExpression" || insideStyleSheet(node)) return
+        const outcomes = literalOutcomes(node.value)
+        const bad = outcomes?.filter((v) => v === "box-none" || v === "box-only") ?? []
+        if (bad.length === 0) return
+        const single = outcomes.length === 1 ? outcomes[0] : null
+        const key = single && SHEET_KEYS[single]
+        const message =
+          `Inline \`pointerEvents: "${bad[0]}"\` in a style object. ${webDrop} ` +
+          (single && object.properties.length === 1
+            ? `Fix: run \`vp lint --fix\` (it replaces this object with \`styles.${key}\`, a \`StyleSheet.create\` entry at the bottom of the file).`
+            : `Fix: add \`${SHEET_KEYS[bad[0]]}: { pointerEvents: "${bad[0]}" }\` to a \`StyleSheet.create\` at the bottom of the file, remove \`pointerEvents\` from this object and pass \`styles.${SHEET_KEYS[bad[0]]}\` next to it in the style array.`)
+        if (single && object.properties.length === 1 && !object.properties.some((p) => p.type !== "Property")) {
+          sheetUses.push({ node: object, key, value: single, message, rewrite: (fixer) => [fixer.replaceText(object, `styles.${key}`)] })
+          return
+        }
+        context.report({ node, message })
+      },
+      "Program:exit"() {
+        if (sheetUses.length === 0) return
+        const [first, ...rest] = sheetUses
+        context.report({
+          node: first.node,
+          message: first.message,
+          fix(fixer) {
+            const fixes = []
+            const keys = new Map()
+            for (const use of sheetUses) keys.set(use.key, use.value)
+            // Entries are added one by one; sheetEntryFixes only sees the
+            // original sheet, so a missing sheet is created once with all keys.
+            const sheet = stylesSheet(context.sourceCode.ast)
+            if (sheet === false) return null
+            if (sheet === null && keys.size > 1) {
+              const [k0, v0] = [...keys][0]
+              const base = sheetEntryFixes(context, fixer, k0, v0)
+              if (!base) return null
+              const extra = [...keys].slice(1).map(([k, v]) => `\n  ${k}: { pointerEvents: ${JSON.stringify(v)} },`).join("")
+              const last = base.pop()
+              fixes.push(...base, { ...last, text: last.text.replace(/\n\}\)/, `${extra}\n})`) })
+            } else {
+              for (const [k, v] of keys) {
+                const entry = sheetEntryFixes(context, fixer, k, v)
+                if (!entry) return null
+                fixes.push(...entry)
+              }
+            }
+            for (const use of sheetUses) fixes.push(...use.rewrite(fixer))
+            return fixes
+          },
+        })
+        for (const use of rest) context.report({ node: use.node, message: use.message })
+      },
+    }
+  },
+}
+
+// ---------------------------------------------------------------------------
+// Rule: prefer-ui-components
+// ---------------------------------------------------------------------------
+
+/** react-native / expo-image primitive -> the catalog wrapper that replaces it. */
+const UI_WRAPPERS = [
+  {
+    from: "react-native",
+    name: "Text",
+    file: "text",
+    use: "Text",
+    why: "a raw React Native `Text` skips the catalog's font family, body weight and theme colour, so it renders in the system font and does not follow light/dark or the brand theme",
+    how: "it is a drop-in `Text` with `variant` and `className`; check the result, since it starts from `text-base text-foreground` unless your className sets size and colour",
+  },
+  {
+    from: "react-native",
+    name: "ActivityIndicator",
+    file: "spinner",
+    use: "Spinner",
+    why: "a raw `ActivityIndicator` uses the platform's grey instead of the theme accent",
+    how: "rename the tag to `<Spinner>`; `size` and `color` keep working, and without `color` it uses `--color-accent`",
+  },
+  {
+    from: "react-native",
+    name: "TextInput",
+    file: "input",
+    use: "Input",
+    why: "a raw `TextInput` misses the theme border, placeholder and selection colours, the `invalid` state, and the BottomSheetTextInput swap inside sheets (without it the keyboard covers the field)",
+    how: "rename the tag to `<Input>` (or `<Textarea>` from `@/components/ui/textarea` when `multiline`); every TextInput prop and `ref` still work",
+  },
+  {
+    from: "react-native",
+    name: "Switch",
+    file: "switch",
+    use: "Switch",
+    why: "a raw `Switch` uses the platform colours instead of the theme accent and border",
+    how: "same props (`value`, `onValueChange`); track and thumb colours default to the theme",
+  },
+  {
+    from: "react-native",
+    name: "Image",
+    file: "image",
+    use: "Image",
+    why: "React Native's `Image` has no disk cache, no `className` and no transitions; the catalog `Image` is expo-image wrapped with Uniwind",
+    how: "rename `resizeMode` to `contentFit` and keep `source`",
+  },
+  {
+    from: "expo-image",
+    name: "Image",
+    file: "image",
+    use: "Image",
+    why: "expo-image used directly does not take `className`; the catalog `Image` is the same component wrapped with Uniwind",
+    how: "it is the same component, so nothing else changes",
+    safe: true,
+  },
+]
+
+/** Path of the catalog wrapper (`@/components/ui/<file>`) if this project has it. */
+function uiWrapper(filename, file) {
+  const viaAlias = resolveImport(filename, `@/components/ui/${file}`)
+  if (viaAlias) return viaAlias
+  const root = projectOf(filename).root
+  return root ? withExtension(join(root, "components/ui", file)) : null
+}
+
+const isCatalogFile = (filename) => /[\\/]components[\\/]ui[\\/]/.test(filename)
+
+const preferUiComponents = {
+  meta: {
+    type: "suggestion",
+    fixable: "code",
+    docs: {
+      description:
+        "Use the project's catalog wrapper (`@/components/ui/*`) instead of the raw React Native / expo-image primitive it wraps.",
+    },
+  },
+  create(context) {
+    if (!isNative(context.filename) || isCatalogFile(context.filename) || isExemptFile(context.filename)) return {}
+    const usesOf = (name) => {
+      let jsx = false
+      let statics = false
+      walk(context.sourceCode.ast, (n) => {
+        if (n.type === "JSXOpeningElement" && n.name.type === "JSXIdentifier" && n.name.name === name) jsx = true
+        if (n.type === "MemberExpression" && n.object.type === "Identifier" && n.object.name === name) statics = true
+      })
+      return { jsx, statics }
+    }
+    return {
+      ImportDeclaration(node) {
+        if (node.importKind === "type") return
+        const semi = usesSemicolons(context) ? ";" : ""
+        for (const spec of node.specifiers) {
+          if (spec.type !== "ImportSpecifier" || spec.importKind === "type") continue
+          const wrapper = UI_WRAPPERS.find((w) => w.from === node.source.value && w.name === spec.imported.name)
+          if (!wrapper || !uiWrapper(context.filename, wrapper.file)) continue
+          const importLine = `import { ${wrapper.use} } from "@/components/ui/${wrapper.file}"`
+          const local = spec.local.name
+          // Only rendering matters: `Image.prefetch(...)` / `Image.resolveAssetSource(...)`
+          // need the original's static API, which the wrapper does not carry.
+          const { jsx, statics } = usesOf(local)
+          if (!jsx) continue
+          const onlyValue = node.specifiers.filter((s) => s.importKind !== "type").length === 1
+          const canFix = wrapper.safe && !statics && onlyValue && local === wrapper.name && node.specifiers.length === 1
+          context.report({
+            node: spec,
+            message:
+              `\`${spec.imported.name}\` from "${node.source.value}" outside components/ui: ${wrapper.why}. ` +
+              (canFix
+                ? `Fix: run \`vp lint --fix\` (it rewrites the import to \`${importLine}\`; ${wrapper.how}).`
+                : `Fix: \`${importLine}\` and drop \`${spec.imported.name}\` from the "${node.source.value}" import; ${wrapper.how}. ` +
+                  "If the wrapper lacks something this screen needs, extend the wrapper in components/ui instead of using the primitive."),
+            fix: canFix ? (fixer) => fixer.replaceText(node, `${importLine}${semi}`) : undefined,
+          })
+        }
+      },
+    }
+  },
+}
+
+// ---------------------------------------------------------------------------
+// Rule: no-hardcoded-color
+// ---------------------------------------------------------------------------
+
+const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
+const ARBITRARY_HEX_CLASS = /\b([a-z]+(?:-[a-z]+)*)-\[(#[0-9a-fA-F]{3,8})\]/g
+/** JSX props that take a colour on React Native components. */
+const COLOR_PROPS = new Set([
+  "color", "backgroundColor", "tintColor", "placeholderTextColor", "selectionColor", "cursorColor",
+  "thumbColor", "trackColor", "ios_backgroundColor", "underlineColorAndroid", "shadowColor",
+  "textDecorationColor", "borderColor", "progressBackgroundColor", "colors",
+])
+const STYLE_COLOR_KEY = /(?:^c|C)olor$/
+
+const normalHex = (hex) => {
+  const h = hex.slice(1).toLowerCase()
+  return `#${h.length <= 4 ? [...h].map((c) => c + c).join("") : h}`.slice(0, 7)
+}
+
+const tokenCache = new Map()
+
+/** hex -> ["link (duolingo)", ...] from the project's global.css colour tokens. */
+function themeTokens(root) {
+  if (!root) return new Map()
+  if (tokenCache.has(root)) return tokenCache.get(root)
+  const tokens = new Map()
+  try {
+    const css = readFileSync(join(root, "global.css"), "utf8")
+    let theme = "all themes"
+    for (const line of css.split("\n")) {
+      const variant = line.match(/@variant\s+([\w-]+)/)
+      if (variant) theme = `${variant[1]} theme`
+      if (/^@theme\b/.test(line.trim())) theme = "all themes"
+      const m = line.match(/--color-([\w-]+)\s*:\s*(#[0-9a-fA-F]{3,8})\s*;/)
+      if (!m) continue
+      const hex = normalHex(m[2])
+      if (!tokens.has(hex)) tokens.set(hex, [])
+      tokens.get(hex).push({ name: m[1], theme })
+    }
+  } catch {}
+  tokenCache.set(root, tokens)
+  return tokens
+}
+
+function tokenHint(context, hex) {
+  const matches = themeTokens(projectOf(context.filename).root).get(normalHex(hex)) ?? []
+  if (matches.length === 0) {
+    return `No colour token in global.css has \`${hex}\`: use the semantic token closest in meaning (\`accent\`, \`foreground\`, \`muted\`, \`border\`, \`surface\`, \`danger\`, \`success\`, \`warning\`, \`link\`, …), or add \`--color-<name>: ${hex};\` to global.css first (inside every theme's \`@variant\` when it should change per theme, in \`@theme\` when it must stay the same).`
+  }
+  const list = matches.slice(0, 4).map((m) => `\`--color-${m.name}\` (${m.theme})`).join(", ")
+  return `\`${hex}\` is ${list} in global.css; use that token if it means the same thing, but check its value in the other themes, since it changes with them unless it is defined in \`@theme\`.`
+}
+
+const noHardcodedColor = {
+  meta: {
+    type: "suggestion",
+    docs: {
+      description:
+        "Colours come from theme tokens (Uniwind classes, or useCSSVariable for Skia and colour props), never from hex literals in classes, colour props or styles.",
+    },
+  },
+  create(context) {
+    if (!isNative(context.filename) || isExemptFile(context.filename)) return {}
+    const program = context.sourceCode.ast
+    const why =
+      "A hex colour is fixed: it ignores light/dark and the brand theme, and drifts when the palette in global.css changes. "
+    const fromSvg = (opening) => {
+      const root = jsxNameText(opening.name).split(".")[0]
+      return importedFrom(program, root, ["react-native-svg"])
+    }
+    const fromSkia = (opening) => {
+      const root = jsxNameText(opening.name).split(".")[0]
+      return importedFrom(program, root, ["@shopify/react-native-skia"])
+    }
+
+    function checkClassString(node, text) {
+      for (const m of text.matchAll(ARBITRARY_HEX_CLASS)) {
+        const [, utility, hex] = m
+        const tokens = themeTokens(projectOf(context.filename).root).get(normalHex(hex)) ?? []
+        const example = tokens[0] ? `${utility}-${tokens[0].name}` : `${utility}-<token>`
+        context.report({
+          node,
+          message:
+            `Arbitrary colour class \`${m[0]}\`. ${why}` +
+            `Fix: use a token class such as \`${example}\`. ${tokenHint(context, hex)}`,
+        })
+      }
+    }
+
+    function reportValue(node, where, hex) {
+      context.report({
+        node,
+        message:
+          `Hardcoded colour \`${hex}\` in ${where}. ${why}` +
+          "Fix: for a style colour, use a className token (`bg-*`, `text-*`, `border-*`, `decoration-*`) instead; for a colour prop (Skia, Switch, Spinner, a native option), read the token with " +
+          "`const [c] = useCSSVariable([\"--color-<token>\"]) as string[]` from \"uniwind\" and pass `c`. " +
+          tokenHint(context, hex),
+      })
+    }
+
+    /** Hex string literals inside an expression (through ?:, ||, objects, arrays). */
+    function hexLiterals(node, out = []) {
+      if (!node) return out
+      if (node.type === "Literal" && typeof node.value === "string" && HEX.test(node.value)) out.push(node)
+      else if (node.type === "ConditionalExpression") {
+        hexLiterals(node.consequent, out)
+        hexLiterals(node.alternate, out)
+      } else if (node.type === "LogicalExpression") {
+        hexLiterals(node.left, out)
+        hexLiterals(node.right, out)
+      } else if (node.type === "ObjectExpression") {
+        for (const p of node.properties) if (p.type === "Property") hexLiterals(p.value, out)
+      } else if (node.type === "ArrayExpression") {
+        for (const e of node.elements) hexLiterals(e, out)
+      } else if (node.type === "TSAsExpression") hexLiterals(node.expression, out)
+      return out
+    }
+
+    return {
+      Literal(node) {
+        if (typeof node.value === "string" && node.value.includes("-[#")) checkClassString(node, node.value)
+      },
+      TemplateElement(node) {
+        const text = node.value?.cooked ?? node.value?.raw ?? ""
+        if (text.includes("-[#")) checkClassString(node, text)
+      },
+      JSXAttribute(node) {
+        const name = node.name.type === "JSXIdentifier" ? node.name.name : null
+        if (!name) return
+        const opening = node.parent
+        if (fromSvg(opening)) return // SVG art keeps its own palette
+        const expr = node.value?.type === "JSXExpressionContainer" ? node.value.expression : node.value
+        const skia = fromSkia(opening)
+        if (skia || (COLOR_PROPS.has(name) && name !== "colors")) {
+          for (const lit of hexLiterals(expr)) reportValue(lit, `the \`${name}\` prop of <${jsxNameText(opening.name)}>`, lit.value)
+          return
+        }
+        if (name === "style" || name.endsWith('Style')) {
+          walk(expr ?? node, (n) => {
+            if (n.type === "JSXElement") return false
+            if (n.type !== "Property") return
+            const key = n.key?.name ?? n.key?.value
+            if (typeof key !== "string" || !STYLE_COLOR_KEY.test(key)) return
+            for (const lit of hexLiterals(n.value)) reportValue(lit, `style \`${key}\``, lit.value)
+          })
+        }
+      },
+      CallExpression(node) {
+        // Skia.Color("#...") builds a colour for Skia drawing code.
+        if (!isCall(node, "Skia", "Color")) return
+        const lit = node.arguments[0]
+        if (lit?.type === "Literal" && typeof lit.value === "string" && HEX.test(lit.value)) {
+          reportValue(lit, "`Skia.Color(...)`", lit.value)
+        }
+      },
+    }
+  },
+}
+
+// ---------------------------------------------------------------------------
+// Rule: no-skia-path-mutation
+// ---------------------------------------------------------------------------
+
+/** SkPathBuilder methods (react-native-skia 2.x) that SkPath no longer has. */
+const BUILDER_METHODS = new Set([
+  "moveTo", "rMoveTo", "lineTo", "rLineTo", "quadTo", "rQuadTo", "conicTo", "rConicTo", "cubicTo",
+  "rCubicTo", "close", "arcToOval", "arcToRotated", "rArcTo", "arcToTangent", "addRect", "addOval",
+  "addArc", "addRRect", "addCircle", "addPoly", "addPath", "setFillType", "setIsVolatile", "reset",
+  "offset", "transform",
+])
+/** Deprecated SkPath mutators (the guard test in duolingo/clone). */
+const PATH_MUTATORS = new Set([
+  ...BUILDER_METHODS, "addPoints", "rewind", "simplify", "makeAsWinding", "dash", "trim", "stroke", "op",
+])
+
+/** `Skia.Path.<factory>(...)`, looking through `!`, `??` and `as`. */
+function skiaPathFactory(node) {
+  let n = node
+  while (n && (n.type === "TSNonNullExpression" || n.type === "TSAsExpression")) n = n.expression
+  if (n?.type === "LogicalExpression") n = n.left
+  if (n?.type !== "CallExpression" || n.callee.type !== "MemberExpression") return null
+  const obj = n.callee.object
+  if (obj.type !== "MemberExpression" || obj.object.name !== "Skia" || obj.property.name !== "Path") return null
+  return n.callee.property.name
+}
+
+const noSkiaPathMutation = {
+  meta: {
+    type: "problem",
+    fixable: "code",
+    docs: {
+      description:
+        "react-native-skia 2.x removed SkPath mutators (moveTo, lineTo, transform, …): build paths with Skia.PathBuilder and .build().",
+    },
+  },
+  create(context) {
+    const src = context.sourceCode.getText()
+    const why =
+      "react-native-skia 2.x made SkPath immutable: its mutators are deprecated, warn in Metro on every call and are gone from the `SkPath` type. "
+    const pathVars = new Map() // name -> factory
+
+    function chainFix(decl, statement) {
+      const block = statement.parent
+      if (block?.type !== "BlockStatement" && block?.type !== "Program") return null
+      const name = decl.id.name
+      const body = block.body
+      const calls = []
+      for (let i = body.indexOf(statement) + 1; i < body.length; i++) {
+        const s = body[i]
+        const e = s.type === "ExpressionStatement" ? s.expression : null
+        if (!e || !isCall(e, name, e.callee?.property?.name)) break
+        if (!BUILDER_METHODS.has(e.callee.property.name)) return null
+        calls.push(s)
+      }
+      // Any later mutator call would break after the rewrite.
+      const restText = body
+        .slice(body.indexOf(statement) + 1 + calls.length)
+        .map((s) => src.slice(...range(s)))
+        .join("\n")
+      if (new RegExp(`\\b${name}\\s*\\??\\.\\s*(${[...PATH_MUTATORS].join("|")})\\(`).test(restText)) return null
+      const indent = indentOf(src, statement)
+      const semi = src.slice(...range(statement)).trimEnd().endsWith(";") ? ";" : ""
+      const chain = calls
+        .map((s) => `\n${indent}  .${src.slice(range(s.expression.callee.property)[0], range(s.expression)[1])}`)
+        .join("")
+      const text = `${statement.kind} ${name} = Skia.PathBuilder.Make()${chain}\n${indent}  .build()${semi}`
+      const end = calls.length > 0 ? range(calls[calls.length - 1])[1] : range(statement)[1]
+      return (fixer) => fixer.replaceTextRange([range(statement)[0], end], text)
+    }
+
+    return {
+      VariableDeclarator(node) {
+        if (node.id.type !== "Identifier") return
+        const factory = skiaPathFactory(node.init)
+        if (factory) pathVars.set(node.id.name, factory)
+      },
+      CallExpression(node) {
+        if (skiaPathFactory(node) === "Make" && node.arguments.length === 0) {
+          const decl = node.parent
+          const statement = decl?.parent
+          const fix =
+            decl?.type === "VariableDeclarator" &&
+            decl.init === node &&
+            decl.id.type === "Identifier" &&
+            statement?.type === "VariableDeclaration" &&
+            statement.declarations.length === 1
+              ? chainFix(decl, statement)
+              : null
+          context.report({
+            node,
+            message:
+              `\`Skia.Path.Make()\` makes an empty path that can only be filled by mutating it. ${why}` +
+              (fix
+                ? "Fix: run `vp lint --fix` (it chains the calls on `Skia.PathBuilder.Make()` and ends with `.build()`)."
+                : "Fix: `const path = Skia.PathBuilder.Make().moveTo(x, y).lineTo(x2, y2).build()`; to edit an existing path use `Skia.PathBuilder.MakeFromPath(path)…build()`."),
+            fix: fix ?? undefined,
+          })
+          return
+        }
+        const callee = node.callee
+        if (callee.type !== "MemberExpression" || callee.computed) return
+        const method = callee.property.name
+        if (!PATH_MUTATORS.has(method)) return
+        const target = callee.object
+        const direct = skiaPathFactory(target)
+        const name = target.type === "Identifier" ? target.name : null
+        const factory = direct ?? (name ? pathVars.get(name) : null)
+        if (!factory || factory === "Make") return
+        const pathText = name ?? src.slice(...range(target))
+        context.report({
+          node: callee.property,
+          message:
+            `\`${pathText}.${method}(...)\` mutates an SkPath made by \`Skia.Path.${factory}\`. ${why}` +
+            `Fix: copy it into a builder and build a new path: \`const next = Skia.PathBuilder.MakeFromPath(${name ?? "path"}).${method}(...).build()\` ` +
+            `(null-check \`Skia.Path.${factory}\` first, it returns null for bad input), and use \`next\` from then on.`,
+        })
+      },
+    }
+  },
+}
+
+// ---------------------------------------------------------------------------
+// Rule: use-go-back
+// ---------------------------------------------------------------------------
+
+const GO_BACK_HELPER = `export function useGoBack(fallback: Href) {
+  const router = useRouter();
+  return () => {
+    if (router.canGoBack()) router.back();
+    else router.replace(fallback);
+  };
+}`
+
+/** `useGoBack` exported from the project's lib/navigation, or null. */
+function goBackHelper(filename) {
+  const file = resolveImport(filename, "@/lib/navigation")
+  if (!file) return null
+  try {
+    return /export\s+(?:function|const)\s+useGoBack\b/.test(readFileSync(file, "utf8")) ? file : null
+  } catch {
+    return null
+  }
+}
+
+/** `router.back()` / `router.replace(x)` as an expression or statement. */
+const routerCall = (node, router, method) => {
+  const e = node?.type === "ExpressionStatement" ? node.expression : node
+  return isCall(e, router, method) ? e : null
+}
+const blockBody = (node) => (node?.type === "BlockStatement" ? node.body : node ? [node] : [])
+
+/**
+ * The fallback route node if `fn` is exactly "back if there is history, else
+ * replace(fallback)" (ternary, if/else or if-return form), else null.
+ */
+function goBackFallback(fn, router) {
+  const body = fn.body.type === "BlockStatement" ? fn.body.body : [fn.body]
+  const isTest = (t) => isCall(t, router, "canGoBack")
+  if (body.length === 1) {
+    let only = body[0]
+    if (only.type === "ExpressionStatement") only = only.expression
+    if (only.type === "UnaryExpression" && only.operator === "void") only = only.argument
+    if (only.type === "ConditionalExpression" && isTest(only.test) && routerCall(only.consequent, router, "back")) {
+      return routerCall(only.alternate, router, "replace")?.arguments[0] ?? null
+    }
+    if (only.type === "IfStatement" && isTest(only.test)) {
+      const yes = blockBody(only.consequent)
+      const no = blockBody(only.alternate)
+      if (yes.length === 1 && routerCall(yes[0], router, "back") && no.length === 1) {
+        return routerCall(no[0], router, "replace")?.arguments[0] ?? null
+      }
+    }
+    return null
+  }
+  if (body.length === 2 && body[0].type === "IfStatement" && isTest(body[0].test) && !body[0].alternate) {
+    const yes = blockBody(body[0].consequent)
+    const backThenReturn =
+      (yes.length === 2 && routerCall(yes[0], router, "back") && yes[1].type === "ReturnStatement" && !yes[1].argument) ||
+      (yes.length === 1 && yes[0].type === "ReturnStatement" && routerCall(yes[0].argument, router, "back"))
+    if (backThenReturn) return routerCall(body[1], router, "replace")?.arguments[0] ?? null
+  }
+  return null
+}
+
+const useGoBack = {
+  meta: {
+    type: "suggestion",
+    fixable: "code",
+    docs: {
+      description:
+        "Leaving a screen goes through useGoBack(fallback) from lib/navigation, not a hand-written router.canGoBack() ? back() : replace().",
+    },
+  },
+  create(context) {
+    const filename = context.filename
+    if (!isNative(filename) || /[\\/]lib[\\/]navigation\.[jt]sx?$/.test(filename)) return {}
+    const program = context.sourceCode.ast
+    const src = context.sourceCode.getText()
+    const sites = []
+    return {
+      CallExpression(node) {
+        if (node.callee.type !== "MemberExpression" || node.callee.property.name !== "canGoBack") return
+        if (node.callee.object.type !== "Identifier") return
+        sites.push(node)
+      },
+      "Program:exit"() {
+        if (sites.length === 0) return
+        const helper = goBackHelper(filename)
+        const semi = usesSemicolons(context) ? ";" : ""
+        const howTo = helper
+          ? '`const goBack = useGoBack("<fallback route>")` from "@/lib/navigation" at the top of the component, and pass or call `goBack` where it leaves'
+          : `create \`lib/navigation.ts\` with \`import { useRouter, type Href } from "expo-router"\` and\n${GO_BACK_HELPER}\nthen use \`const goBack = useGoBack("<fallback route>")\` in the component and call \`goBack()\``
+        const why =
+          "This is the hand-written \"back if there is history, else replace\" exit. It was copied into 37 screens of the duolingo clone and drifted (some forgot the fallback, so a deep link or a web reload left the user on a screen with no way out). "
+
+        for (const node of sites) {
+          const router = node.callee.object.name
+          let fix = null
+          let fallbackText = null
+          const fn = nearestFunction(node)
+          const fallback = fn && goBackFallback(fn, router)
+          if (fallback) fallbackText = src.slice(...range(fallback))
+          const component = fn && owningComponentOrHook(fn)
+          if (helper && fallback && component && sites.length === 1 && literalOutcomes(fallback) && !/\bgoBack\b/.test(src)) {
+            fix = goBackFix({ context, fn, component: component.fn, router, fallbackText, semi })
+          }
+          context.report({
+            node,
+            message:
+              why +
+              (fix
+                ? `Fix: run \`vp lint --fix\` (it replaces it with \`const goBack = useGoBack(${fallbackText})\` from "@/lib/navigation").`
+                : `Fix: ${howTo}${fallbackText ? ` (here the fallback is ${fallbackText})` : ""}. If leaving must do more (save a draft first), do that work and then call \`goBack()\`.`),
+            fix: fix ?? undefined,
+          })
+        }
+      },
+    }
+
+    function goBackFix({ fn, component, router, fallbackText, semi }) {
+      const body = component.body
+      if (body.type !== "BlockStatement") return null
+      const top = body.body
+      // The hook call must not sit after an early return.
+      const routerDecl = top.find(
+        (s) =>
+          s.type === "VariableDeclaration" &&
+          s.declarations.length === 1 &&
+          s.declarations[0].id.name === router &&
+          hookName(s.declarations[0].init) === "useRouter"
+      )
+      if (!routerDecl) return null
+      const declParent = fn.parent
+      const asConst =
+        declParent?.type === "VariableDeclarator" &&
+        declParent.init === fn &&
+        declParent.parent?.parent === body &&
+        declParent.parent.declarations.length === 1
+      const asProp = declParent?.type === "JSXExpressionContainer"
+      if (!asConst && !asProp) return null
+      const stmtIndex = asConst ? top.indexOf(declParent.parent) : top.indexOf(routerDecl)
+      if (top.slice(0, stmtIndex).some((s) => s.type === "ReturnStatement")) return null
+
+      // Does anything else in the component still use `router`?
+      let otherUses = 0
+      walk(body, (n) => {
+        if (n === routerDecl) return false
+        if (n === fn) return false
+        if (n.type === "Identifier" && n.name === router) {
+          const p = n.parent
+          if (p?.type === "MemberExpression" && p.property === n && !p.computed) return
+          otherUses++
+        }
+      })
+      const hookLine = `const goBack = useGoBack(${fallbackText})${semi}`
+      return (fixer) => {
+        const fixes = []
+        if (asConst) {
+          fixes.push(fixer.replaceText(fn, `useGoBack(${fallbackText})`))
+          if (otherUses === 0) fixes.push(fixer.removeRange(statementLine(src, routerDecl)))
+        } else {
+          fixes.push(fixer.replaceText(declParent, "{goBack}"))
+          fixes.push(
+            otherUses === 0
+              ? fixer.replaceText(routerDecl, hookLine)
+              : fixer.insertTextAfter(routerDecl, `\n${indentOf(src, routerDecl)}${hookLine}`)
+          )
+        }
+        // Imports: add useGoBack, drop useRouter when nothing uses it any more.
+        const imports = program.body.filter((s) => s.type === "ImportDeclaration")
+        const routerImport = imports.find(
+          (s) => s.source.value === "expo-router" && s.specifiers.some((sp) => sp.local.name === "useRouter")
+        )
+        const useRouterCount = (src.match(/\buseRouter\b/g) ?? []).length
+        if (otherUses === 0 && routerImport && useRouterCount === 2) {
+          const spec = routerImport.specifiers.find((sp) => sp.local.name === "useRouter")
+          if (routerImport.specifiers.length === 1) fixes.push(fixer.removeRange(statementLine(src, routerImport)))
+          else {
+            const i = routerImport.specifiers.indexOf(spec)
+            const next = routerImport.specifiers[i + 1]
+            const prev = routerImport.specifiers[i - 1]
+            fixes.push(
+              next
+                ? fixer.removeRange([range(spec)[0], range(next)[0]])
+                : fixer.removeRange([range(prev)[1], range(spec)[1]])
+            )
+          }
+        }
+        const aliasImports = imports.filter((s) => s.source.value.startsWith("@/"))
+        const anchor = (aliasImports.length > 0 ? aliasImports : imports).at(-1)
+        const line = `import { useGoBack } from "@/lib/navigation"${semi}`
+        fixes.push(anchor ? fixer.insertTextAfter(anchor, `\n${line}`) : fixer.insertTextBefore(program.body[0], `${line}\n`))
+        return fixes
+      }
+    }
+  },
+}
+
+/** A statement's range including its line break, for clean removal. */
+function statementLine(src, node) {
+  let [start, end] = range(node)
+  while (start > 0 && (src[start - 1] === " " || src[start - 1] === "\t")) start--
+  if (src[end] === "\n") end++
+  return [start, end]
+}
+
+// ---------------------------------------------------------------------------
+// Rule: no-unsupported-intl
+// ---------------------------------------------------------------------------
+
+/** Intl APIs Hermes (React Native's engine) does not ship; how to replace each. */
+const HERMES_MISSING_INTL = {
+  DisplayNames: "keep a lookup table of the names you show (code -> label, as the language list already has) and fall back to the code",
+  PluralRules: "pick the form with a small helper (`n === 1 ? one : other` for English, a table per language for others)",
+  RelativeTimeFormat: "write a small helper (`${n} days ago`, `in ${n} min`) or show an absolute date with Intl.DateTimeFormat",
+  ListFormat: "join with a small helper (`a, b and c`)",
+  Segmenter: "split with `Array.from(text)` (code points) or a grapheme-splitter package",
+  Locale: "read `getLocales()[0]` from expo-localization (`languageCode`, `regionCode`, `languageTag`)",
+  DurationFormat: "format with a small helper (`1 h 5 min`)",
+}
+
+/** Is `node` (an `Intl.X` read) guarded by a feature check on the same API? */
+function isFeatureChecked(node, text) {
+  for (let p = node.parent, child = node; p; child = p, p = p.parent) {
+    if (p.type === "UnaryExpression" && p.operator === "typeof") return true
+    if (p.type === "LogicalExpression" && p.right === child && text(p.left).includes(text(node))) return true
+    if ((p.type === "IfStatement" || p.type === "ConditionalExpression") && p.test !== child && text(p.test).includes(text(node))) return true
+    if (p.type === "BinaryExpression" && p.operator === "in") return true
+  }
+  return false
+}
+
+const noUnsupportedIntl = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Intl.DisplayNames, PluralRules, RelativeTimeFormat, ListFormat, Segmenter and Locale do not exist in Hermes, so React Native code using them throws.",
+    },
+  },
+  create(context) {
+    if (!isNative(context.filename) || /\.web\.[cm]?[jt]sx?$/.test(context.filename)) return {}
+    const src = context.sourceCode.getText()
+    const text = (n) => src.slice(...range(n))
+    return {
+      MemberExpression(node) {
+        if (node.computed || node.object.type !== "Identifier" || node.object.name !== "Intl") return
+        const api = node.property.name
+        const fix = HERMES_MISSING_INTL[api]
+        if (!fix || isFeatureChecked(node, text)) return
+        const atModuleLevel = !nearestFunction(node)
+        context.report({
+          node,
+          message:
+            `\`Intl.${api}\` does not exist in Hermes, the JavaScript engine of this app on iOS and Android (it ships only Intl.Collator, DateTimeFormat and NumberFormat), ` +
+            `so this throws \`TypeError: undefined is not a constructor\`${atModuleLevel ? " when the module loads, which crashes the app on launch" : ""}. ` +
+            "It works in Node, in the browser and on Expo web, so tests and the web build do not catch it. " +
+            `Fix: ${fix}.`,
+        })
+      },
+    }
+  },
+}
+
+// ---------------------------------------------------------------------------
+// Rule: no-utc-date-key
+// ---------------------------------------------------------------------------
+
+const noUtcDateKey = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "toISOString().slice(0, 10) is the UTC date, not the user's day. Build day keys from getFullYear/getMonth/getDate.",
+    },
+  },
+  create(context) {
+    function report(node) {
+      context.report({
+        node,
+        message:
+          "`toISOString()` is in UTC, so cutting the date off it gives the UTC day, not the user's: in UTC+7 before 07:00 (or in the Americas in the evening) it is yesterday's or tomorrow's key, and items are saved to or shown on the wrong day. " +
+          "Fix: build the key from local fields, once, in a shared helper, e.g. " +
+          '`export const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`` in `lib/dates.ts`, ' +
+          "and use it wherever a day key is made or compared. Keep `toISOString()` only for full UTC timestamps (sent to a server, sorted).",
+      })
+    }
+    const isIso = (n) => isCall(n, null, "toISOString")
+    return {
+      CallExpression(node) {
+        const callee = node.callee
+        if (callee.type !== "MemberExpression" || !isIso(callee.object)) return
+        const method = callee.property.name
+        const [a, b] = node.arguments
+        if ((method === "slice" || method === "substring" || method === "substr") && a?.value === 0 && b?.value === 10) {
+          report(node)
+          return
+        }
+        // toISOString().split("T")[0]
+        if (method === "split" && a?.value === "T") {
+          const p = node.parent
+          if (p?.type === "MemberExpression" && p.object === node && p.computed && p.property.value === 0) report(p)
+        }
+      },
+    }
+  },
+}
+
+// ---------------------------------------------------------------------------
+// Rule: no-focus-in-effect
+// ---------------------------------------------------------------------------
+
+const noFocusInEffect = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Calling ref.current.focus() from an effect races the native mount of the input (it crashed opening a form sheet). Use the autoFocus prop.",
+    },
+  },
+  create(context) {
+    if (!isNative(context.filename)) return {}
+    const src = context.sourceCode.getText()
+    return {
+      CallExpression(node) {
+        const callee = node.callee
+        if (callee.type !== "MemberExpression" || callee.computed || callee.property.name !== "focus") return
+        const target = callee.object
+        if (target.type !== "MemberExpression" || target.property.name !== "current") return
+        // Inside an effect callback (possibly nested in a frame/timer retry).
+        let effect = null
+        let viaTimer = false
+        for (let p = node.parent; p; p = p.parent) {
+          if (isFunction(p) && EFFECT_HOOKS.has(hookName(p.parent)) && p.parent.arguments[0] === p) {
+            effect = p.parent
+            break
+          }
+          if (isFunction(p) && functionKind(p)) break
+        }
+        if (!effect) return
+        walk(effect.arguments[0], (n) => {
+          if (n.type === "CallExpression" && TIMERS.has(globalCallName(n))) viaTimer = true
+        })
+        // Mount-time focus: no deps, empty deps, or a frame/timer retry. An
+        // effect that refocuses an input that is already up (deps on a
+        // state change) does not race a mount.
+        const deps = effect.arguments[1]
+        const onMount = !deps || (deps.type === "ArrayExpression" && deps.elements.length === 0)
+        if (!onMount && !viaTimer) return
+        const ref = src.slice(...range(target.object))
+        context.report({
+          node: callee.property,
+          message:
+            `\`${ref}.current.focus()\` runs from \`${hookName(effect)}\`, racing the native mount of the input: when the input is inside a sheet, modal or portal that is still mounting, ` +
+            "the focus command reaches a native view that is not there yet (on the Today app it crashed in React Native's dispatchCommand, EXC_BAD_ACCESS, opening a form sheet), and frame/timer retries only make the race rarer. " +
+            "Fix: pass `autoFocus` to the input instead (e.g. `autoFocus={!editing}` on `<Input>` / `TextInput`), so it focuses as it mounts, and delete this effect (and the ref, if nothing else uses it). " +
+            "To focus later because the user did something, call `focus()` in that event handler.",
+        })
+      },
+    }
+  },
+}
+
 // ---------------------------------------------------------------------------
 
 export default {
@@ -1447,10 +2582,35 @@ export default {
     "no-timer-in-component": noTimerInComponent,
     "no-server-import-in-client": noServerImportInClient,
     "no-time-in-render": noTimeInRender,
+    "pointer-events-in-style": pointerEventsInStyle,
+    "prefer-ui-components": preferUiComponents,
+    "no-hardcoded-color": noHardcodedColor,
+    "no-skia-path-mutation": noSkiaPathMutation,
+    "use-go-back": useGoBack,
+    "no-unsupported-intl": noUnsupportedIntl,
+    "no-utc-date-key": noUtcDateKey,
+    "no-focus-in-effect": noFocusInEffect,
   },
 }
 
-/** Recommended config: every rule as an error. */
+/** Rules for React Native / Expo projects (SSR-only rules left out). */
+export const expoRules = {
+  "react-autofix/no-random-in-render": "error",
+  "react-autofix/effect-event-for-listeners": "error",
+  "react-autofix/legend-list-recycle-items": "error",
+  "react-autofix/no-effect-in-component": "error",
+  "react-autofix/no-timer-in-component": "error",
+  "react-autofix/pointer-events-in-style": "error",
+  "react-autofix/prefer-ui-components": "error",
+  "react-autofix/no-hardcoded-color": "error",
+  "react-autofix/no-skia-path-mutation": "error",
+  "react-autofix/use-go-back": "error",
+  "react-autofix/no-unsupported-intl": "error",
+  "react-autofix/no-utc-date-key": "error",
+  "react-autofix/no-focus-in-effect": "error",
+}
+
+/** Recommended config for web (TanStack Start) projects: every web rule as an error. */
 export const recommendedRules = {
   "react-autofix/no-random-in-render": "error",
   "react-autofix/effect-event-for-listeners": "error",
