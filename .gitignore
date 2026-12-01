@@ -22,3 +22,4 @@ scripts/fetch.ts
 # Personal data: your likes stay out of the repo
 src/db/tweet-ids.json
 seed_script.sql
+archive/

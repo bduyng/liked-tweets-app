@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs"
+import { existsSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { get } from "es-toolkit/compat"
@@ -27,15 +27,18 @@ type LikeEntry = {
   }
 }
 
-function saveRawResponse(data: any, pageCount: number) {
+/**
+ * Debug aid: dumps each Likes page to ./raw when that folder exists (create
+ * it locally to inspect X's payloads). Serverless disks are read-only.
+ */
+function saveRawResponse(data: unknown, pageCount: number) {
+  const dir = join(process.cwd(), "raw")
+  if (!existsSync(dir)) return
   try {
-    const filePath = join(
-      process.cwd(),
-      "raw",
-      `response-page-${pageCount}.json`
+    writeFileSync(
+      join(dir, `response-page-${pageCount}.json`),
+      JSON.stringify(data, null, 2)
     )
-    writeFileSync(filePath, JSON.stringify(data, null, 2))
-    console.log(`Saved raw response to ${filePath}`)
   } catch (error) {
     console.error(`Failed to save raw response:`, error)
   }
