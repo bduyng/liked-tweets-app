@@ -1,6 +1,7 @@
 import * as React from "react"
 
 import {
+  ArrowDown01Icon,
   Bookmark02Icon,
   Cancel01Icon,
   Clock01Icon,
@@ -14,6 +15,13 @@ import type { SearchHistoryEntry } from "@/lib/search-history"
 import type { SortOrder } from "@/lib/feed-filters"
 import { MAX_RESULTS, SORT_LABELS } from "@/lib/feed-filters"
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
@@ -23,8 +31,9 @@ import { cn } from "@/lib/utils"
 interface SearchInputProps {
   value: string
   onChange: (value: string) => void
-  /** Matches for the current query; shown in the panel while searching. */
+  /** Matches for the current query; shown in the bar while searching. */
   resultCount?: number
+  /** Current order; the picker shows only while searching. */
   sort?: SortOrder
   sortOptions?: Array<SortOrder>
   onSortChange?: (sort: SortOrder) => void
@@ -38,8 +47,8 @@ interface SearchInputProps {
 }
 
 /**
- * The bar itself stays bare (icon + text). Everything else — result count,
- * sort, syntax hints and history — lives in the panel that opens on focus.
+ * Empty, the bar is bare: syntax hints and history wait in the panel that
+ * opens on focus. While searching, the result count and sort sit in the bar.
  */
 export function SearchInput({
   value,
@@ -125,6 +134,20 @@ export function SearchInput({
             <HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
           )}
         </InputGroupAddon>
+        {isSearching && resultCount !== undefined && (
+          <InputGroupAddon align="inline-end">
+            <ResultCount count={resultCount} />
+            {/* Sorting lives in the sidebar too, but that is often closed
+                while searching; keep the choice next to the results. */}
+            {sort && onSortChange && sortOptions.length > 1 && (
+              <SortPicker
+                sort={sort}
+                options={sortOptions}
+                onChange={onSortChange}
+              />
+            )}
+          </InputGroupAddon>
+        )}
       </InputGroup>
 
       {open && (
@@ -134,18 +157,6 @@ export function SearchInput({
           // input's blur would close the panel before the click lands.
           onMouseDown={(event) => event.preventDefault()}
         >
-          {isSearching && resultCount !== undefined && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-xs">
-              <ResultCount count={resultCount} />
-              {sort && onSortChange && sortOptions.length > 1 && (
-                <SortToggle
-                  sort={sort}
-                  options={sortOptions}
-                  onChange={onSortChange}
-                />
-              )}
-            </div>
-          )}
           <div className="max-h-[min(60vh,24rem)] overflow-y-auto p-1.5">
             {hasHistory ? (
               <>
@@ -344,9 +355,7 @@ function ResultCount({ count }: { count: number }) {
   )
 }
 
-/** Inline buttons rather than a menu: a portalled menu would steal focus
- * from the input and close the panel. */
-function SortToggle({
+function SortPicker({
   sort,
   options,
   onChange,
@@ -356,23 +365,30 @@ function SortToggle({
   onChange: (sort: SortOrder) => void
 }) {
   return (
-    <div role="group" aria-label="Sort results" className="flex gap-0.5">
-      {options.map((option) => (
-        <button
-          key={option}
-          type="button"
-          aria-pressed={option === sort}
-          onClick={() => onChange(option)}
-          className={cn(
-            "rounded-full px-2 py-0.5 transition-colors",
-            option === sort
-              ? "bg-info/10 font-medium text-info"
-              : "text-muted-foreground hover:text-foreground"
-          )}
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className="-mr-1 flex items-center gap-0.5 rounded-full bg-info/10 px-2 py-0.5 font-medium text-info transition-colors hover:bg-info/20"
+        aria-label="Sort results"
+      >
+        {SORT_LABELS[sort]}
+        <HugeiconsIcon
+          icon={ArrowDown01Icon}
+          strokeWidth={2}
+          className="size-3.5"
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuRadioGroup
+          value={sort}
+          onValueChange={(next) => onChange(next as SortOrder)}
         >
-          {SORT_LABELS[option]}
-        </button>
-      ))}
-    </div>
+          {options.map((option) => (
+            <DropdownMenuRadioItem key={option} value={option}>
+              {SORT_LABELS[option]}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
