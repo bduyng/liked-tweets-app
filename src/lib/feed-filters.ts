@@ -3,6 +3,9 @@
  * Kept free of server imports so client code can use it.
  */
 
+/** Most tweets one query returns; a count at this cap means "at least". */
+export const MAX_RESULTS = 5000
+
 /** Posted-date windows, in days. */
 export const SINCE_WINDOWS = { "7d": 7, "30d": 30, "365d": 365 } as const
 export type SinceWindow = keyof typeof SINCE_WINDOWS

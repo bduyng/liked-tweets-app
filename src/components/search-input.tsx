@@ -1,7 +1,6 @@
 import * as React from "react"
 
 import {
-  ArrowDown01Icon,
   Bookmark02Icon,
   Cancel01Icon,
   Clock01Icon,
@@ -13,14 +12,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 
 import type { SearchHistoryEntry } from "@/lib/search-history"
 import type { SortOrder } from "@/lib/feed-filters"
-import { SORT_LABELS } from "@/lib/feed-filters"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { MAX_RESULTS, SORT_LABELS } from "@/lib/feed-filters"
 import {
   InputGroup,
   InputGroupAddon,
@@ -31,8 +23,8 @@ import { cn } from "@/lib/utils"
 interface SearchInputProps {
   value: string
   onChange: (value: string) => void
+  /** Matches for the current query; shown in the panel while searching. */
   resultCount?: number
-  /** Current order; the picker shows only while searching. */
   sort?: SortOrder
   sortOptions?: Array<SortOrder>
   onSortChange?: (sort: SortOrder) => void
@@ -45,6 +37,10 @@ interface SearchInputProps {
   onClearHistory?: () => void
 }
 
+/**
+ * The bar itself stays bare (icon + text). Everything else — result count,
+ * sort, syntax hints and history — lives in the panel that opens on focus.
+ */
 export function SearchInput({
   value,
   onChange,
@@ -66,30 +62,42 @@ export function SearchInput({
   const hasHistory = pinned.length > 0 || recent.length > 0
   const isSearching = value.trim() !== ""
 
-  const close = () => setOpen(false)
+  const dismiss = () => {
+    setOpen(false)
+    inputRef.current?.blur()
+  }
 
   const select = (query: string) => {
     onChange(query)
     onSaveSearch?.(query)
-    close()
-    inputRef.current?.blur()
+    dismiss()
+  }
+
+  // Start a #tag / @author token at the end of the query, keeping focus.
+  const insertToken = (prefix: string) => {
+    const base = value.trimEnd()
+    onChange(base ? `${base} ${prefix}` : prefix)
+    inputRef.current?.focus()
   }
 
   return (
     <div
       className="relative w-full"
       // Focus events bubble here, so the panel stays open while tabbing
-      // through the history and closes only when focus leaves the search.
+      // through it and closes only when focus leaves the search.
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) {
-          close()
+          setOpen(false)
         }
       }}
     >
       <InputGroup className={cn("max-w-full", className)}>
         <InputGroupInput
           ref={inputRef}
-          placeholder="Search...  #tag  @author"
+          type="search"
+          placeholder="Search likes"
+          aria-label="Search liked tweets"
+          enterKeyHint="search"
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onFocus={() => setOpen(true)}
@@ -99,42 +107,24 @@ export function SearchInput({
               const query = value.trim()
               if (!query) return
               onSaveSearch?.(query)
-              close()
-              inputRef.current?.blur()
+              dismiss()
             }
-            if (event.key === "Escape") {
-              close()
-              inputRef.current?.blur()
-            }
+            if (event.key === "Escape") dismiss()
           }}
+          className="[&::-webkit-search-cancel-button]:hidden"
         />
         <InputGroupAddon>
           {isSearching ? (
             <ClearSearchButton
               onClear={() => {
                 onChange("")
-                close()
-                inputRef.current?.blur()
+                dismiss()
               }}
             />
           ) : (
             <HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
           )}
         </InputGroupAddon>
-        {resultCount !== undefined && (
-          <InputGroupAddon align="inline-end">
-            <ResultCount count={resultCount} highlight={isSearching} />
-            {/* Sorting lives in the sidebar too, but that is often closed
-                while searching; keep the choice next to the results. */}
-            {isSearching && sort && onSortChange && sortOptions.length > 1 && (
-              <SortPicker
-                sort={sort}
-                options={sortOptions}
-                onChange={onSortChange}
-              />
-            )}
-          </InputGroupAddon>
-        )}
       </InputGroup>
 
       {open && (
@@ -144,6 +134,18 @@ export function SearchInput({
           // input's blur would close the panel before the click lands.
           onMouseDown={(event) => event.preventDefault()}
         >
+          {isSearching && resultCount !== undefined && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-xs">
+              <ResultCount count={resultCount} />
+              {sort && onSortChange && sortOptions.length > 1 && (
+                <SortToggle
+                  sort={sort}
+                  options={sortOptions}
+                  onChange={onSortChange}
+                />
+              )}
+            </div>
+          )}
           <div className="max-h-[min(60vh,24rem)] overflow-y-auto p-1.5">
             {hasHistory ? (
               <>
@@ -190,16 +192,30 @@ export function SearchInput({
               </>
             ) : (
               <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-                No searches yet. Try a topic, #tag or @author.
+                No searches yet
               </p>
             )}
           </div>
-          <div className="border-t px-3 py-2 text-xs text-muted-foreground">
-            Searches are saved automatically
+          <div className="flex items-center gap-1.5 border-t px-3 py-2 text-xs text-muted-foreground">
+            <span>Filter by</span>
+            <TokenHint label="#tag" onClick={() => insertToken("#")} />
+            <TokenHint label="@author" onClick={() => insertToken("@")} />
           </div>
         </div>
       )}
     </div>
+  )
+}
+
+function TokenHint({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+    >
+      {label}
+    </button>
   )
 }
 
@@ -311,29 +327,26 @@ function ClearSearchButton({ onClear }: { onClear: () => void }) {
 }
 
 /** Green when a search found something, amber when it found nothing. */
-function ResultCount({
-  count,
-  highlight,
-}: {
-  count: number
-  highlight: boolean
-}) {
+function ResultCount({ count }: { count: number }) {
+  const label =
+    count >= MAX_RESULTS
+      ? `${MAX_RESULTS.toLocaleString("en-US")}+ results`
+      : `${count.toLocaleString("en-US")} ${count === 1 ? "result" : "results"}`
   return (
     <span
       className={cn(
-        "rounded-full px-2 py-0.5 tabular-nums",
-        highlight &&
-          (count > 0
-            ? "bg-success/10 font-medium text-success"
-            : "bg-warning/15 font-medium text-warning")
+        "rounded-full px-2 py-0.5 font-medium tabular-nums",
+        count > 0 ? "bg-success/10 text-success" : "bg-warning/15 text-warning"
       )}
     >
-      {count} {count === 1 ? "result" : "results"}
+      {label}
     </span>
   )
 }
 
-function SortPicker({
+/** Inline buttons rather than a menu: a portalled menu would steal focus
+ * from the input and close the panel. */
+function SortToggle({
   sort,
   options,
   onChange,
@@ -343,30 +356,23 @@ function SortPicker({
   onChange: (sort: SortOrder) => void
 }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        className="-mr-1 flex items-center gap-0.5 rounded-full bg-info/10 px-2 py-0.5 font-medium text-info transition-colors hover:bg-info/20"
-        aria-label="Sort results"
-      >
-        {SORT_LABELS[sort]}
-        <HugeiconsIcon
-          icon={ArrowDown01Icon}
-          strokeWidth={2}
-          className="size-3.5"
-        />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuRadioGroup
-          value={sort}
-          onValueChange={(next) => onChange(next as SortOrder)}
+    <div role="group" aria-label="Sort results" className="flex gap-0.5">
+      {options.map((option) => (
+        <button
+          key={option}
+          type="button"
+          aria-pressed={option === sort}
+          onClick={() => onChange(option)}
+          className={cn(
+            "rounded-full px-2 py-0.5 transition-colors",
+            option === sort
+              ? "bg-info/10 font-medium text-info"
+              : "text-muted-foreground hover:text-foreground"
+          )}
         >
-          {options.map((option) => (
-            <DropdownMenuRadioItem key={option} value={option}>
-              {SORT_LABELS[option]}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          {SORT_LABELS[option]}
+        </button>
+      ))}
+    </div>
   )
 }
