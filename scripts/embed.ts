@@ -2,7 +2,7 @@
  * Backfills the `embedding` column for tweets that do not have one from the
  * active model yet (missing, or embedded by a different model).
  *
- * Usage: pnpm db:embed [--since 6m|3y|90d|all] [--max 3000]
+ * Usage: bun run db:embed [--since 6m|3y|90d|all] [--max 3000]
  *
  * --max caps how many tweets one run embeds (default 3000). The Cloudflare
  * free plan allows 10k neurons/day and billing ran well above the per-token

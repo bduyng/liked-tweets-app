@@ -11,13 +11,13 @@ Copy the `fetch("https://x.com/i/api/graphql/.../Likes", { headers: { ... } })` 
 **Option A — paste into a file** (e.g. `scripts/fetch.ts`), then:
 
 ```bash
-pnpm exec tsx scripts/rotate-x-env.ts --both --input scripts/fetch.ts
+bunx tsx scripts/rotate-x-env.ts --both --input scripts/fetch.ts
 ```
 
 **Option B — pipe from clipboard:**
 
 ```bash
-pbpaste | pnpm xenv:rotate
+pbpaste | bun run xenv:rotate
 ```
 
 `scripts/fetch.ts` is gitignored because it contains session cookies.

@@ -1,7 +1,7 @@
 /**
  * Backfills tweet metadata from the raw X API responses in raw/.
  *
- * Usage: pnpm db:backfill [--dry-run]
+ * Usage: bun run db:backfill [--dry-run]
  *
  * Why this exists: the table was seeded with ids only, and the incrementaly
  * fetched rows stored a single "@author:body" string. The rich metadata was

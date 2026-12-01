@@ -5,7 +5,7 @@
 -- columns while the runtime insert path wrote three. Anything that creates or
 -- alters the table must apply this file instead.
 --
--- Applied by: pnpm db:migrate
+-- Applied by: bun run db:migrate
 
 CREATE EXTENSION IF NOT EXISTS vector;
 
@@ -84,7 +84,7 @@ ALTER TABLE tweets ADD COLUMN IF NOT EXISTS embedding_model TEXT;
 ALTER TABLE tweets ADD COLUMN IF NOT EXISTS unavailable_at TIMESTAMPTZ;
 
 -- Older databases have embedding vector(1536). Vectors cannot be cast down a
--- dimension, so the column is replaced and must be re-embedded (pnpm
+-- dimension, so the column is replaced and must be re-embedded (bun run
 -- db:embed). Guarded by the current type, so re-running is a no-op.
 DO $$
 BEGIN

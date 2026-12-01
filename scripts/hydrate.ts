@@ -2,7 +2,7 @@
  * Fills in text and metadata for tweets stored as ids only, from X's public
  * syndication endpoint (the one react-tweet renders from). No cookies.
  *
- * Usage: pnpm db:hydrate [--since 6m|3y|90d|all] [--rps 4] [--dry-run]
+ * Usage: bun run db:hydrate [--since 6m|3y|90d|all] [--rps 4] [--dry-run]
  *
  * --since filters by when the tweet was posted, read from the id itself
  * (tweet ids are snowflakes that encode their creation time). Default 6m.
@@ -11,7 +11,7 @@
  * unavailable, so an interrupted run picks up where it stopped. Tweets X
  * reports deleted or private get `unavailable_at` and are not asked for again.
  *
- * Run `pnpm db:embed` afterwards to embed the new text.
+ * Run `bun run db:embed` afterwards to embed the new text.
  */
 import { neon } from "@neondatabase/serverless"
 import { config } from "dotenv"
@@ -124,7 +124,8 @@ async function main() {
       o.kind === "unavailable" ? [o.id] : []
     )
     if (found.length > 0) {
-      await retryDb(() => sql`
+      await retryDb(
+        () => sql`
         UPDATE tweets t SET
           text        = v.text,
           posted_at   = v.posted_at,
@@ -141,13 +142,16 @@ async function main() {
           reply_count int, has_media boolean
         )
         WHERE t.id = v.id
-      `)
+      `
+      )
     }
     if (missing.length > 0) {
-      await retryDb(() => sql`
+      await retryDb(
+        () => sql`
         UPDATE tweets SET unavailable_at = now()
         WHERE id = ANY(${missing}::text[])
-      `)
+      `
+      )
     }
     ok += found.length
     unavailable += missing.length
@@ -156,7 +160,7 @@ async function main() {
     )
   }
   process.stdout.write(
-    `\n\nDone. ${ok} hydrated, ${unavailable} unavailable. Next: pnpm db:embed\n`
+    `\n\nDone. ${ok} hydrated, ${unavailable} unavailable. Next: bun run db:embed\n`
   )
 }
 

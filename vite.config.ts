@@ -10,12 +10,16 @@ const config = defineConfig(({ command }) => ({
     "*": "vp check --fix",
   },
   lint: {
-    ignorePatterns: [".vercel/**", ".tanstack/**", ".examples/**", "raw/**"],
+    ignorePatterns: [".vercel/**", ".tanstack/**", "raw/**"],
     jsPlugins: [
       "./lint/react-autofix.js",
       { name: "vite-plus", specifier: "vite-plus/oxlint-plugin" },
     ],
-    rules: { "react-autofix/no-effect-in-component": "error", "react-autofix/no-timer-in-component": "error", "react-autofix/no-server-import-in-client": "error", "react-autofix/no-time-in-render": "error",
+    rules: {
+      "react-autofix/no-effect-in-component": "error",
+      "react-autofix/no-timer-in-component": "error",
+      "react-autofix/no-server-import-in-client": "error",
+      "react-autofix/no-time-in-render": "error",
       "react-autofix/no-random-in-render": "error",
       "react-autofix/effect-event-for-listeners": "error",
       "react-autofix/legend-list-recycle-items": "error",

@@ -1,7 +1,7 @@
 /**
  * Applies src/data/schema.sql to the live database, idempotently.
  *
- * Usage: pnpm db:migrate
+ * Usage: bun run db:migrate
  *
  * Safe to re-run: every statement in schema.sql is CREATE ... IF NOT EXISTS or
  * ALTER ... ADD COLUMN IF NOT EXISTS.
