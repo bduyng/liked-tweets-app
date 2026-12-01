@@ -64,8 +64,8 @@ describe("getXUserId", () => {
   })
 
   it("reads the numeric id from the encoded twid cookie", () => {
-    vi.stubEnv("X_TWID", "u%3D2446856382\n")
-    expect(getXUserId()).toBe("2446856382")
+    vi.stubEnv("X_TWID", "u%3D123456789\n")
+    expect(getXUserId()).toBe("123456789")
   })
 
   it("rejects a twid that is not a user id", () => {
