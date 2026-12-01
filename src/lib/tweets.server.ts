@@ -524,7 +524,10 @@ export async function getSavedTweetsFromDb(search: string | TweetSearch = "") {
         FROM tweets
         WHERE search_vector @@ websearch_to_tsquery('english', ${query})
           AND ${filterClause(sql, resolved)}
-        LIMIT ${RRF_WINDOW}
+        -- Ranked by relevance, only the head of each arm matters. In liked or
+        -- newest order every literal match must stay: a fresh tweet that
+        -- mentions the term once ranks low and would otherwise vanish.
+        LIMIT ${byRelevance ? RRF_WINDOW : limit}
       ),
       nearest AS (
         SELECT id, embedding <=> ${vectorLiteral}::halfvec AS distance
