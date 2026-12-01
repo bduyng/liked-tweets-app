@@ -3,10 +3,10 @@ import { join } from "node:path"
 
 import { get } from "es-toolkit/compat"
 
-import { getXSessionHeaders } from "./x-session"
+import { getXSessionHeaders, getXUserId } from "./x-session"
 import { getSqlClient } from "@/data/db"
 import { parseSearchQuery } from "./parse-search"
-import { SINCE_WINDOWS } from "./feed-filters"
+import { MAX_RESULTS, SINCE_WINDOWS } from "./feed-filters"
 import { likedAtTimestamps, scanLikesPage } from "./like-sync"
 import { embedQuery } from "./query-embedding.server"
 import type { QueryEmbedding } from "./query-embedding.server"
@@ -44,7 +44,7 @@ function saveRawResponse(data: any, pageCount: number) {
 async function fetchLikedRawTweetIds(cursor: string = "", pageCount?: number) {
   const params = new URLSearchParams({
     variables: JSON.stringify({
-      userId: "2446856382",
+      userId: getXUserId(),
       count: 100,
       cursor,
       includePromotedContent: false,
@@ -461,7 +461,7 @@ export async function getSavedTweetsFromDb(search: string | TweetSearch = "") {
     typeof search === "string" ? { query: search } : (search ?? {})
   const resolved = resolveSearch(options)
   const query = resolved.query
-  const limit = Math.min(options.limit ?? 5000, 5000)
+  const limit = Math.min(options.limit ?? MAX_RESULTS, MAX_RESULTS)
   // Search results follow the chosen order too: ranking by relevance alone
   // tends to surface old, long tweets that repeat the term.
   const order =

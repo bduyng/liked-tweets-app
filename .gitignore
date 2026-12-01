@@ -16,3 +16,9 @@ raw
 .vercel
 scripts/fetch.ts
 .vitest/
+.env*
+!.env.example
+
+# Personal data: your likes stay out of the repo
+src/db/tweet-ids.json
+seed_script.sql

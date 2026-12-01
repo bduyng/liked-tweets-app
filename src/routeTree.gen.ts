@@ -10,43 +10,33 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as StaticServerFunctionRouteImport } from './routes/static-server-function'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const StaticServerFunctionRoute = StaticServerFunctionRouteImport.update({
-  id: '/static-server-function',
-  path: '/static-server-function',
-  getParentRoute: () => rootRouteImport,
-} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/static-server-function': typeof StaticServerFunctionRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/static-server-function': typeof StaticServerFunctionRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/static-server-function': typeof StaticServerFunctionRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/static-server-function'
+  fullPaths: '/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/static-server-function'
-  id: '__root__' | '/' | '/static-server-function'
+  to: '/'
+  id: '__root__' | '/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  StaticServerFunctionRoute: typeof StaticServerFunctionRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -58,19 +48,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/static-server-function': {
-      id: '/static-server-function'
-      path: '/static-server-function'
-      fullPath: '/static-server-function'
-      preLoaderRoute: typeof StaticServerFunctionRouteImport
-      parentRoute: typeof rootRouteImport
-    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  StaticServerFunctionRoute: StaticServerFunctionRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

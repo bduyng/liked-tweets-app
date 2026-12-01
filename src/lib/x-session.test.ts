@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test"
 
-import { getXSessionHeaders } from "./x-session"
+import { getXSessionHeaders, getXUserId } from "./x-session"
 
 describe("getXSessionHeaders", () => {
   afterEach(() => {
@@ -55,5 +55,21 @@ describe("getXSessionHeaders", () => {
     expect(() => getXSessionHeaders()).toThrow(
       "Missing X session environment variables"
     )
+  })
+})
+
+describe("getXUserId", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it("reads the numeric id from the encoded twid cookie", () => {
+    vi.stubEnv("X_TWID", "u%3D2446856382\n")
+    expect(getXUserId()).toBe("2446856382")
+  })
+
+  it("rejects a twid that is not a user id", () => {
+    vi.stubEnv("X_TWID", "garbage")
+    expect(() => getXUserId()).toThrow("X_TWID")
   })
 })

@@ -7,11 +7,11 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { createFileRoute, useRouter } from "@tanstack/react-router"
 import { parseAsString, useQueryState } from "nuqs"
 import * as React from "react"
-import { getServerlessDriverData } from "../data/db"
 import type { FeedFilters } from "@/components/sidebar-left"
 import { SearchInput } from "@/components/search-input"
 import { SidebarLeft } from "@/components/sidebar-left"
-import { SidebarRight, currentUser } from "@/components/sidebar-right"
+import { SidebarRight } from "@/components/sidebar-right"
+import { owner } from "@/lib/owner"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { TweetList } from "@/components/tweet-list"
 import { Button } from "@/components/ui/button"
@@ -74,7 +74,7 @@ export const Route = createFileRoute("/")({
   }),
   loader: async ({ deps }) => {
     // Independent reads, so they run together rather than one after another.
-    const [savedTweetIds, dbVersion, latestLikedAt] = await Promise.all([
+    const [savedTweetIds, latestLikedAt] = await Promise.all([
       fetchSavedTweetIds({
         data: {
           query: deps.q,
@@ -85,10 +85,9 @@ export const Route = createFileRoute("/")({
           since: deps.since,
         },
       }),
-      getServerlessDriverData(),
       fetchLatestLikedAt(),
     ])
-    return { savedTweetIds, dbVersion, latestLikedAt }
+    return { savedTweetIds, latestLikedAt }
   },
   component: RouteComponent,
 })
@@ -361,10 +360,8 @@ function RightPanelToggle() {
           expanded ? "ring-primary/70" : "ring-transparent"
         )}
       >
-        <AvatarImage src={currentUser.avatar} alt="" />
-        <AvatarFallback>
-          {currentUser.name.slice(0, 2).toUpperCase()}
-        </AvatarFallback>
+        <AvatarImage src={owner.avatar} alt="" />
+        <AvatarFallback>{owner.name.slice(0, 2).toUpperCase()}</AvatarFallback>
       </Avatar>
       <span className="sr-only">Toggle personal panel</span>
     </Button>

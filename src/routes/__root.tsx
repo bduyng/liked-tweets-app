@@ -5,6 +5,10 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 
 import { RootDocument } from "@/components/root-document"
 import { NotFound } from "@/components/not-found"
+import { owner } from "@/lib/owner"
+
+const title = `Liked Tweets - ${owner.name}`
+const description = `A searchable archive of tweets liked by @${owner.name}.`
 
 export const Route = createRootRoute({
   head: () => ({
@@ -17,20 +21,19 @@ export const Route = createRootRoute({
         content: "width=device-width, initial-scale=1, maximum-scale=1",
       },
       {
-        title: "Liked Tweets - bduyng",
+        title,
       },
       {
         name: "description",
-        content:
-          "A curated collection of liked tweets by bduyng, stored and searchable.",
+        content: description,
       },
       {
         property: "og:title",
-        content: "Liked Tweets - bduyng",
+        content: title,
       },
       {
         property: "og:description",
-        content: "Browse and search through my curated list of liked tweets.",
+        content: description,
       },
       {
         property: "og:type",
@@ -42,15 +45,15 @@ export const Route = createRootRoute({
       },
       {
         name: "twitter:creator",
-        content: "@bduyng",
+        content: `@${owner.name}`,
       },
       {
         name: "twitter:title",
-        content: "Liked Tweets - bduyng",
+        content: title,
       },
       {
         name: "twitter:description",
-        content: "A searchable archive of my favorite moments on X.",
+        content: description,
       },
     ],
     links: [

@@ -5,6 +5,7 @@ import { Clock01Icon, Delete02Icon, PinIcon } from "@hugeicons/core-free-icons"
 import type { SearchHistoryEntry } from "@/lib/search-history"
 import { NavBookmarks } from "@/components/nav-bookmarks"
 import { NavUser } from "@/components/nav-user"
+import { owner } from "@/lib/owner"
 import {
   Sidebar,
   SidebarContent,
@@ -20,13 +21,6 @@ import {
   SidebarSeparator,
   useSidebar,
 } from "@/components/ui/sidebar"
-
-export const currentUser = {
-  name: "bduyng",
-  email: "liked-tweets@example.com",
-  avatar:
-    "https://pbs.twimg.com/profile_images/1605448030471065600/qoWHyqkh_400x400.jpg",
-}
 
 /**
  * Personal panel: things that belong to the reader rather than the
@@ -51,7 +45,7 @@ export function SidebarRight({
   return (
     <Sidebar side="right" {...props}>
       <SidebarHeader className="h-16 justify-center border-b border-sidebar-border">
-        <NavUser user={currentUser} />
+        <NavUser user={owner} />
       </SidebarHeader>
       <SidebarContent>
         <NavBookmarks
